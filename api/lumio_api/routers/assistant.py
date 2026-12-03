@@ -74,7 +74,7 @@ async def chat(body: ChatIn, user: User, db: TenantDb, request: Request) -> Chat
     history = [{"role": m.role, "text": vault.mask(m.text)} for m in body.messages]
     tenant = await db.fetchval("SELECT name FROM tenants WHERE id = $1", user.tenant_id)
     transport = getattr(request.app.state, "ai_transport", None)       # testes: provedor falso
-    async with httpx.AsyncClient(timeout=30, transport=transport) as http:      # passou disso, tenta o próximo modelo
+    async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=10), transport=transport) as http:      # passou disso, tenta o próximo modelo
         async def post(url: str, payload: dict) -> httpx.Response:
             return await http.post(url, json=payload, headers={"x-goog-api-key": cfg.gemini_api_key})
 

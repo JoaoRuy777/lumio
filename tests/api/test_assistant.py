@@ -142,7 +142,8 @@ async def test_modelo_sobrecarregado_tenta_o_proximo_e_cota_esgotada_avisa(clien
 
     ai(*[(503, {})] * 3)
     resp = await ask(client, net["headers"], "oi")
-    assert resp.status_code == 503 and "sobrecarregado" in resp.json()["detail"]
+    assert resp.status_code == 503 and "não respondeu" in resp.json()["detail"]
+    assert "gemini-3.5-flash: 503" in resp.json()["detail"]      # diz o que houve com cada modelo
 
 
 async def test_sem_chave_fica_desligado_e_limite_diario(client, net, ai, pool):

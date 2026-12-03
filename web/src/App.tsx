@@ -115,8 +115,19 @@ export function AppRoutes({ onLogout }: { onLogout: () => void }) {
 }
 
 function MeGate({ children }: { children: (me: Me) => ReactNode }) {
-  const { data } = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/auth/me") });
-  return data ? <>{children(data)}</> : <Loading />;
+  const { data, error, refetch, isFetching } = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/auth/me") });
+  if (data) return <>{children(data)}</>;
+  // sem isto, um erro no /auth/me deixava a tela "carregando" para sempre
+  if (error)
+    return (
+      <div role="alert" className="m-6 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+        Não foi possível carregar seus dados ({error.message}).{" "}
+        <button className="font-semibold underline" onClick={() => refetch()} disabled={isFetching}>
+          Tentar de novo
+        </button>
+      </div>
+    );
+  return <Loading />;
 }
 
 type NavItem = { to: string; label: string; icon: IconName; end?: boolean; badge?: "alarms"; adminOnly?: boolean };

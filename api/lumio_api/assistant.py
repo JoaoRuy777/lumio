@@ -334,15 +334,22 @@ async def converse(db: asyncpg.Connection, vault: Vault, *, history: list[dict],
     body = {
         "systemInstruction": {"parts": [{"text": system_prompt(tenant, alarm_id)}]},
         "tools": tool_declarations(),
-        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 2048},
+        # Sem "temperature": o Gemini 3 recomenda o padrão (1.0); abaixo disso ele entra em
+        # laço ou devolve resposta vazia. O limite de saída conta também o raciocínio do
+        # modelo, então 2048 cortava a resposta antes do texto (vinha vazia).
+        "generationConfig": {"maxOutputTokens": 8192},
     }
     used: list[str] = []
     model_used = models[0]
     started = time.monotonic()
     for _ in range(MAX_ROUNDS):
-        if time.monotonic() - started > DEADLINE_S:
+        remaining = DEADLINE_S - (time.monotonic() - started)
+        if remaining <= 1:
             raise AssistantError("o provedor de IA está lento agora; tente de novo em instantes", 504)
-        data, model_used = await _generate(post, models, {**body, "contents": contents})
+        data, model_used = await _generate(post, models, {**body, "contents": contents}, started + DEADLINE_S)
+        # As chamadas de ferramenta voltam com a assinatura de raciocínio de um modelo; outro
+        # modelo recusa essa assinatura (erro 400). Depois do 1º passo, fica no mesmo modelo.
+        models = [model_used] + [m for m in models if m != model_used]
         candidate = (data.get("candidates") or [{}])[0]
         content = candidate.get("content") or {}
         parts = content.get("parts") or []
@@ -373,31 +380,44 @@ async def converse(db: asyncpg.Connection, vault: Vault, *, history: list[dict],
     return Reply("Precisei de consultas demais para essa pergunta; tente algo mais específico.", used, model_used)
 
 
-async def _generate(post: Post, models: list[str], body: dict) -> tuple[dict, str]:
-    """Tenta cada modelo da lista: sobrecarregado (503) ou com a cota gratuita esgotada (429; cada
-    modelo tem a sua), vai para o próximo."""
-    last = None
+async def _generate(post: Post, models: list[str], body: dict, deadline: float | None = None) -> tuple[dict, str]:
+    """Tenta cada modelo da lista: sobrecarregado (503), fora do ar, lento demais ou com a cota
+    gratuita esgotada (429; cada modelo tem a sua), vai para o próximo. Para de tentar quando
+    passa do `deadline` (monotonic). Se nenhum responder, o erro diz o que houve com cada um."""
+    reasons: list[str] = []
     quota = False
     for model in models:
+        if deadline is not None and deadline - time.monotonic() <= 1:
+            reasons.append("tempo esgotado")
+            break
         t0 = time.monotonic()
         try:
             resp = await post(GEMINI_URL.format(model=model), body)
+        except httpx.TimeoutException:
+            reasons.append(f"{model}: demorou demais")
+            log.warning("Gemini %s: timeout em %.1f s", model, time.monotonic() - t0)
+            continue
         except httpx.HTTPError as e:
-            last = e
+            reasons.append(f"{model}: falha de rede")
             log.warning("Gemini %s: %s em %.1f s", model, type(e).__name__, time.monotonic() - t0)
             continue
         log.info("Gemini %s: %s em %.1f s", model, resp.status_code, time.monotonic() - t0)
         if resp.status_code == 200:
             return resp.json(), model
         if resp.status_code == 429:
-            quota, last = True, 429
+            quota = True
+            reasons.append(f"{model}: cota esgotada")
             continue
         if resp.status_code in (500, 503, 504, 404):
-            last = resp.status_code
+            reasons.append(f"{model}: {'modelo não existe' if resp.status_code == 404 else resp.status_code}")
+            log.warning("Gemini %s: %s %s", model, resp.status_code, resp.text[:300])
             continue
         log.warning("Gemini %s: %s %s", model, resp.status_code, resp.text[:300])
-        raise AssistantError("o assistente não conseguiu responder (erro do provedor de IA)", 502)
-    log.warning("Gemini indisponível em todos os modelos: %s", last)
+        if resp.status_code in (401, 403) or (resp.status_code == 400 and "API key" in resp.text):
+            raise AssistantError("a chave do Gemini (GEMINI_API_KEY) foi recusada; confira a chave na Vercel", 502)
+        raise AssistantError(f"o assistente não conseguiu responder (erro {resp.status_code} do provedor de IA)", 502)
+    log.warning("Gemini indisponível em todos os modelos: %s", reasons)
+    detail = f" ({'; '.join(reasons)})" if reasons else ""
     if quota:
         raise AssistantError("o limite gratuito do assistente foi atingido agora; tente de novo em 1 minuto", 429)
-    raise AssistantError("o provedor de IA está sobrecarregado agora; tente de novo em instantes", 503)
+    raise AssistantError(f"o provedor de IA não respondeu agora; tente de novo em instantes{detail}", 503)
