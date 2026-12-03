@@ -43,7 +43,9 @@ class Lab:
         self._transports = []
 
     async def start(self):
-        self._transports = [t for t, _ in await start_agents(self.network)]
+        started = await start_agents(self.network, self.traps, reboot_seconds=0.3)
+        self._transports = [t for t, _ in started]
+        self.agents = {a.olt.name: a for _, a in started}
         self.receiver = await start_trap_receiver(self.workers, "127.0.0.1", self.trap_port)
         # o coletor aprende o sysName de cada OLT na primeira coleta
         for w in self.workers:

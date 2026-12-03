@@ -236,6 +236,21 @@ ms, e cada alarme levou ~2 s para gravar (no Postgres local, ~10 ms). Num
 servidor em São Paulo, na mesma região do banco, a ida e volta deve cair para
 poucos milissegundos.
 
+## Reiniciar ONU pelo painel
+
+O botão **Reiniciar ONU** só funciona com o coletor ligado: a Vercel grava o pedido
+e o coletor (na rede do provedor) manda o comando à OLT. Ele é avisado na hora pelo
+Redis (`REDIS_URL`) e, sem Redis, confere a cada 15 s. Pedido que nenhum coletor
+pegar em 2 minutos aparece como "o coletor não respondeu".
+
+Na OLT real, o reset é um SNMP SET (`hwGponDeviceOntControlReset`, Huawei), que exige
+uma community com permissão de **escrita**: informe em OLTs → Editar → "Community de
+escrita". Sem ela, o reinício tenta com a community de leitura (a OLT costuma
+recusar). Confira a OID com a MIB da versão do equipamento antes de usar em produção.
+
+Depois de atualizar o código, recrie o coletor e o simulador da coleta:
+`docker compose --env-file .env.lumio.local -f docker-compose.coleta.yml up -d --build collector simulator`.
+
 ## Assistente de IA (Google Gemini)
 
 O painel tem um assistente (botão **Assistente** no topo) que responde sobre a

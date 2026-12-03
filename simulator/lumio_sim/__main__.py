@@ -46,7 +46,7 @@ async def main() -> None:
         network = Network.from_config(yaml.safe_load(f))
 
     traps = TrapSender(network, args.trap_target)
-    await start_agents(network)
+    await start_agents(network, traps)
     asyncio.create_task(clock(network, traps, args.tick_seconds, args.speed))
     log.info("traps para %s", args.trap_target or "ninguém")
 

@@ -98,6 +98,8 @@ class OltCreate(SnmpAccess):
     status_interval_s: int = Field(60, ge=30, le=3600)
     optical_interval_s: int = Field(300, ge=60, le=86400)
     enabled: bool = True
+    # community com permissão de escrita, para reiniciar ONUs (opcional; sem ela, usa a de leitura)
+    community_write: str | None = Field(None, max_length=100)
     lat: float | None = Field(None, ge=-90, le=90, description="localização no mapa (opcional)")
     lon: float | None = Field(None, ge=-180, le=180)
 
@@ -107,6 +109,7 @@ class OltUpdate(BaseModel):
     host: str | None = Field(None, min_length=1, max_length=255)
     snmp_port: int | None = Field(None, ge=1, le=65535)
     community: str | None = Field(None, min_length=1, max_length=100)   # vazio = mantém a atual
+    community_write: str | None = Field(None, max_length=100)           # "" = apaga (volta a usar a de leitura)
     status_interval_s: int | None = Field(None, ge=30, le=3600)
     optical_interval_s: int | None = Field(None, ge=60, le=86400)
     enabled: bool | None = None
@@ -129,6 +132,7 @@ class OltOut(BaseModel):
     optical_interval_s: int
     enabled: bool
     has_community: bool          # a community nunca sai da API
+    has_community_write: bool = False
     collection_status: CollectionStatus
     last_poll_at: datetime | None
     last_error: str | None
@@ -268,6 +272,7 @@ class AlarmOut(BaseModel):
     affected_customers: int      # clientes nas ONUs de um rompimento
     maintenance_id: UUID | None = None       # aberto durante manutenção programada (sem aviso)
     maintenance_reason: str | None = None
+    command_id: UUID | None = None           # queda causada por um reinício pedido na Lumio (sem aviso)
     escalated_at: datetime | None = None     # última vez que foi escalado (ninguém assumiu a tempo)
 
 

@@ -38,6 +38,7 @@ export interface Olt {
   optical_interval_s: number;
   enabled: boolean;
   has_community: boolean;
+  has_community_write?: boolean;
   collection_status: CollectionStatus;
   last_poll_at: string | null;
   last_error: string | null;
@@ -83,6 +84,7 @@ export interface OltInput {
   status_interval_s: number;
   optical_interval_s: number;
   enabled: boolean;
+  community_write?: string;
   lat?: number | null;
   lon?: number | null;
 }
@@ -207,6 +209,8 @@ export interface Alarm {
   affected_customers: number;
   maintenance_id?: string | null;
   maintenance_reason?: string | null;
+  /** queda causada por um reinício pedido na Lumio (sem aviso) */
+  command_id?: string | null;
   escalated_at?: string | null;
 }
 
@@ -546,6 +550,18 @@ export interface CtoImportResult {
   errors: { line: number; error: string }[];
 }
 
+export interface OnuCommand {
+  id: string;
+  action: "reboot";
+  status: "pending" | "sent" | "done" | "failed";
+  reason: string | null;
+  error: string | null;
+  requested_by_name: string | null;
+  created_at: string;
+  sent_at: string | null;
+  finished_at: string | null;
+}
+
 export interface AtRiskOnu {
   onu_id: string;
   serial: string | null;
@@ -596,7 +612,7 @@ export interface EscalationRule {
 
 // ------------------------------------------------------------------ auditoria
 
-export type AuditCategory = "auth" | "user" | "olt" | "channel" | "escalation" | "maintenance" | "customer" | "cto" | "status_page" | "acs";
+export type AuditCategory = "auth" | "user" | "olt" | "channel" | "escalation" | "maintenance" | "customer" | "cto" | "onu" | "status_page" | "acs";
 
 export interface AuditEntry {
   id: string;

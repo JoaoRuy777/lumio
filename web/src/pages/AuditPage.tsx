@@ -16,6 +16,7 @@ const CATEGORIES: { value: AuditCategory | ""; label: string }[] = [
   { value: "maintenance", label: "Manutenção" },
   { value: "customer", label: "Clientes" },
   { value: "cto", label: "CTOs" },
+  { value: "onu", label: "ONUs" },
   { value: "status_page", label: "Página pública" },
   { value: "acs", label: "ACS TR-069" },
 ];

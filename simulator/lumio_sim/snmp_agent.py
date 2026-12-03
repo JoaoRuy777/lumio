@@ -22,12 +22,20 @@ log = logging.getLogger("lumio_sim.snmp")
 
 MAX_REPETITIONS = 50     # teto do GETBULK, para a resposta caber num datagrama
 ERR_NO_ACCESS = 6
+ERR_NOT_WRITABLE = 17
+ERR_WRONG_VALUE = 10
+REBOOT_SECONDS = 40.0    # quanto a ONU simulada fica fora ao reiniciar
 
 
 class OltAgent(asyncio.DatagramProtocol):
-    def __init__(self, network: Network, olt: Olt):
+    def __init__(self, network: Network, olt: Olt, traps: "TrapSender | None" = None,
+                 reboot_seconds: float = REBOOT_SECONDS):
         self.network = network
         self.olt = olt
+        self.traps = traps
+        self.reboot_seconds = reboot_seconds
+        self.reboots: list[tuple[str, int]] = []       # (PON, ONU) reiniciadas, para os testes
+        self._tasks: set[asyncio.Task] = set()
         self.profile = PROFILES[olt.vendor]
         self._version = -1
         self._table: dict = {}
@@ -90,13 +98,51 @@ class OltAgent(asyncio.DatagramProtocol):
             binds = [self._next(o) for o, _ in req_binds]
         elif req_pdu.isSameTypeWith(pmod.GetBulkRequestPDU()):
             binds = self._bulk(pmod, req_pdu, req_binds)
-        else:  # SET e afins: a Lumio só lê, o simulador também não aceita escrita
+        elif req_pdu.isSameTypeWith(pmod.SetRequestPDU()):
+            binds = req_binds
+            error = self._set(req_binds)
+            if error:
+                pmod.apiPDU.set_error_status(rsp_pdu, error[0])
+                pmod.apiPDU.set_error_index(rsp_pdu, error[1])
+        else:
             pmod.apiPDU.set_error_status(rsp_pdu, ERR_NO_ACCESS)
             pmod.apiPDU.set_error_index(rsp_pdu, 1)
             binds = req_binds
 
         pmod.apiPDU.set_varbinds(rsp_pdu, binds)
         return encoder.encode(rsp_msg)
+
+    def _set(self, req_binds) -> tuple[int, int] | None:
+        """Só aceita o reset de ONU (valor 1). Erro: (status, índice do varbind)."""
+        targets = []
+        for i, (oid, value) in enumerate(req_binds, start=1):
+            target = getattr(self.profile, "reset_target", lambda _: None)(oid)
+            if target is None:
+                return ERR_NOT_WRITABLE, i
+            try:
+                if int(value) != 1:
+                    return ERR_WRONG_VALUE, i
+                self.olt.onu(*target)
+            except (ValueError, TypeError, KeyError, LookupError):
+                return ERR_WRONG_VALUE, i
+            targets.append(target)
+        for pon, onu in targets:
+            self.reboots.append((pon, onu))
+            task = asyncio.get_running_loop().create_task(self._reboot(pon, onu))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        return None
+
+    async def _reboot(self, pon: str, onu: int) -> None:
+        """A ONU desliga (dying gasp), fica fora um tempo e volta, mandando as traps."""
+        log.info("OLT %s: reiniciando ONU %s #%s", self.olt.name, pon, onu)
+        events = self.network.run("onu_down", olt=self.olt.name, pon=pon, onu=onu, cause="dying_gasp")
+        if self.traps:
+            await self.traps.send(events)
+        await asyncio.sleep(self.reboot_seconds)
+        events = self.network.run("onu_up", olt=self.olt.name, pon=pon, onu=onu)
+        if self.traps:
+            await self.traps.send(events)
 
     def _bulk(self, pmod, req_pdu, req_binds):
         n = min(int(pmod.apiBulkPDU.get_non_repeaters(req_pdu)), len(req_binds))
@@ -158,12 +204,13 @@ class TrapSender:
                 self.sent += 1
 
 
-async def start_agents(network: Network) -> list[tuple[asyncio.DatagramTransport, OltAgent]]:
+async def start_agents(network: Network, traps: TrapSender | None = None,
+                       reboot_seconds: float = REBOOT_SECONDS) -> list[tuple[asyncio.DatagramTransport, OltAgent]]:
     loop = asyncio.get_running_loop()
     started = []
     for olt in network.olts.values():
         transport, agent = await loop.create_datagram_endpoint(
-            lambda o=olt: OltAgent(network, o), local_addr=(olt.host, olt.port)
+            lambda o=olt: OltAgent(network, o, traps, reboot_seconds), local_addr=(olt.host, olt.port)
         )
         log.info("OLT %s (%s %s) ouvindo SNMP em %s:%s", olt.name, olt.vendor, olt.model, olt.host, olt.port)
         started.append((transport, agent))

@@ -31,6 +31,7 @@ OBJECT_ID_MA5800 = HUAWEI + (2, 248)
 XPON = HUAWEI + (6, 128, 1, 1, 2)
 ONT_SN = XPON + (43, 1, 3)              # hwGponDeviceOntSn
 ONT_RUN_STATUS = XPON + (46, 1, 15)     # hwGponDeviceOntControlRunStatus: 1 online, 2 offline
+ONT_RESET = XPON + (46, 1, 2)           # hwGponDeviceOntControlReset: SET 1 reinicia a ONU
 ONT_TX_POWER = XPON + (51, 1, 3)        # hwGponOntOpticalDdmTxPower (0,01 dBm)
 ONT_RX_POWER = XPON + (51, 1, 4)        # hwGponOntOpticalDdmRxPower (0,01 dBm)
 
@@ -55,6 +56,17 @@ def pon_ifindex(frame: int, slot: int, port: int) -> int:
     if frame != 0:
         raise ValueError("o simulador só modela o frame 0")
     return 4194304000 + slot * 8192 + port * 256
+
+
+def reset_target(oid: tuple[int, ...]) -> tuple[str, int] | None:
+    """OID de reset (ONT_RESET.<ifIndex>.<onu>) -> (nome da PON, índice da ONU); None se não for."""
+    if oid[: len(ONT_RESET)] != ONT_RESET or len(oid) != len(ONT_RESET) + 2:
+        return None
+    ifindex, onu = oid[len(ONT_RESET):]
+    rest = ifindex - 4194304000
+    if rest < 0:
+        return None
+    return f"0/{rest // 8192}/{(rest % 8192) // 256}", onu
 
 
 def uptime(olt: Olt) -> v2c.TimeTicks:

@@ -246,6 +246,11 @@ export function Ticket({ id, me, layout = "page", onClose }: { id: string; me: M
           Aberto durante <b>manutenção programada</b> ({a.maintenance_reason}): não foi enviado aviso por e-mail.
         </p>
       )}
+      {a.command_id && (
+        <p className="rounded-md bg-sky-50 px-4 py-3 text-sm text-sky-800">
+          A ONU caiu porque alguém <b>mandou reiniciar pela Lumio</b> (veja na página da ONU): não foi enviado aviso por e-mail.
+        </p>
+      )}
 
       {isChild ? (
         <p className="rounded-md bg-sky-50 px-4 py-3 text-sm text-sky-800">

@@ -1,6 +1,7 @@
 """Cliente SNMP assíncrono do coletor (pysnmp hlapi).
 
-Só leitura: GET e walk por GETBULK. SNMPv2c no MVP; v3 entra trocando o
+Leitura (GET e walk por GETBULK) para a coleta; escrita (SET) só para os comandos
+pedidos no painel (reiniciar ONU). SNMPv2c no MVP; v3 entra trocando o
 CommunityData por UsmUserData no Target.
 """
 
@@ -18,7 +19,9 @@ from pysnmp.hlapi.v3arch.asyncio import (
     UdpTransportTarget,
     bulk_walk_cmd,
     get_cmd,
+    set_cmd,
 )
+from pysnmp.proto.rfc1902 import Integer32
 
 Oid = tuple[int, ...]
 
@@ -63,6 +66,21 @@ class SnmpClient:
         if status:
             raise SnmpError(f"{status.prettyPrint()} no índice {index}")
         return {tuple(name): value for name, value in binds}
+
+    async def set_int(self, t: Target, oid: Oid, value: int) -> None:
+        """SET de um inteiro (comandos). Erro do agente (sem permissão, OID não gravável) vira SnmpError."""
+        err, status, index, _ = await set_cmd(
+            self.engine,
+            CommunityData(t.community, mpModel=1),
+            await self._transport(t),
+            ContextData(),
+            ObjectType(ObjectIdentity(oid), Integer32(value)),
+            lookupMib=False,
+        )
+        if err:
+            raise SnmpError(str(err))
+        if status:
+            raise SnmpError(status.prettyPrint())
 
     async def walk(self, t: Target, base: Oid) -> dict[Oid, object]:
         """Todas as OIDs abaixo de `base`, como {oid completa: valor}."""

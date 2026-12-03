@@ -24,6 +24,7 @@ export function OltForm({ olt, onSaved, onCancel }: Props) {
     host: olt?.host ?? "",
     snmp_port: String(olt?.snmp_port ?? 161),
     community: "",
+    community_write: "",
     status_interval_s: String(olt?.status_interval_s ?? 60),
     optical_interval_s: String(olt?.optical_interval_s ?? 300),
     enabled: olt?.enabled ?? true,
@@ -34,6 +35,7 @@ export function OltForm({ olt, onSaved, onCancel }: Props) {
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [removeWrite, setRemoveWrite] = useState(false);
 
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => {
     setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -77,6 +79,7 @@ export function OltForm({ olt, onSaved, onCancel }: Props) {
       optical_interval_s: Number(form.optical_interval_s),
       enabled: form.enabled,
       ...(form.community ? { community: form.community } : {}),
+      ...(form.community_write ? { community_write: form.community_write } : removeWrite ? { community_write: "" } : {}),
       ...(form.lat.trim() && form.lon.trim()
         ? { lat: Number(form.lat.replace(",", ".")), lon: Number(form.lon.replace(",", ".")) }
         : {}),
@@ -141,6 +144,31 @@ export function OltForm({ olt, onSaved, onCancel }: Props) {
             </Field>
           </div>
         </div>
+        <Field
+          label="Community de escrita (opcional)"
+          hint={
+            olt?.has_community_write && !removeWrite
+              ? "configurada; deixe em branco para manter. Usada só para reiniciar ONUs pelo painel"
+              : "só para reiniciar ONUs pelo painel; sem ela, o reinício usa a community acima"
+          }
+        >
+          <input
+            className={inputClass}
+            type="password"
+            value={form.community_write}
+            onChange={(e) => {
+              setForm((f) => ({ ...f, community_write: e.target.value }));
+              setRemoveWrite(false);
+            }}
+            autoComplete="off"
+            placeholder={olt?.has_community_write && !removeWrite ? "••••••" : ""}
+          />
+        </Field>
+        {olt?.has_community_write && !removeWrite && !form.community_write && (
+          <button type="button" className="-mt-2 text-xs text-slate-500 underline" onClick={() => setRemoveWrite(true)}>
+            remover a community de escrita
+          </button>
+        )}
         <div className="flex items-start gap-3">
           <Button variant="secondary" onClick={testConnection} disabled={!canTest || testing}>
             {testing ? "Testando…" : "Testar conexão"}

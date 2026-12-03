@@ -51,6 +51,14 @@ function ExtraBadges({ alarm: a }: { alarm: Alarm }) {
           Manutenção
         </span>
       )}
+      {a.command_id && (
+        <span
+          className="ml-1.5 inline-flex rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-600/20 ring-inset"
+          title="A ONU caiu porque alguém mandou reiniciar pela Lumio (sem aviso por e-mail)"
+        >
+          Reinício
+        </span>
+      )}
     </>
   );
 }

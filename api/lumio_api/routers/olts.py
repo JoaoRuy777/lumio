@@ -18,7 +18,7 @@ from ..schemas import (ConnectionTest, DiscoveryOut, OltCreate, OltList, OltOut,
 router = APIRouter(prefix="/olts", tags=["OLTs"])
 
 OLT_SELECT = """
-    SELECT o.*, o.community_enc IS NOT NULL AS has_community,
+    SELECT o.*, o.community_enc IS NOT NULL AS has_community, o.community_write_enc IS NOT NULL AS has_community_write,
         (SELECT count(*) FROM pon_ports p WHERE p.olt_id = o.id) AS pon_ports,
         (SELECT count(*) FROM onus n WHERE n.olt_id = o.id) AS onus_total,
         (SELECT count(*) FROM onus n WHERE n.olt_id = o.id AND n.online) AS onus_online,
@@ -116,9 +116,11 @@ async def create_olt(body: OltCreate, user: Admin, db: TenantDb, request: Reques
     try:
         olt_id = await db.fetchval(
             "INSERT INTO olts (tenant_id, name, host, snmp_port, community_enc, status_interval_s, "
-            "optical_interval_s, enabled, lat, lon) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+            "optical_interval_s, enabled, lat, lon, community_write_enc) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
             user.tenant_id, body.name.strip(), body.host, body.snmp_port, cipher(request).encrypt(body.community),
-            body.status_interval_s, body.optical_interval_s, body.enabled, body.lat, body.lon)
+            body.status_interval_s, body.optical_interval_s, body.enabled, body.lat, body.lon,
+            cipher(request).encrypt(body.community_write) if body.community_write else None)
     except asyncpg.UniqueViolationError:
         raise HTTPException(status.HTTP_409_CONFLICT, f"já existe uma OLT chamada {body.name!r}")
     discovery = await _discover(request, db, olt_id, user.tenant_id, body.host, body.snmp_port, body.community)
@@ -138,9 +140,12 @@ async def update_olt(olt_id: UUID, body: OltUpdate, user: Admin, db: TenantDb, r
     current = await _get(db, olt_id)
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
     # no log: o que mudou, sem o valor da community (segredo)
-    logged = {k: ("(alterada)" if k == "community" else v) for k, v in changes.items()}
+    logged = {k: ("(alterada)" if k in ("community", "community_write") else v) for k, v in changes.items()}
     if "community" in changes:
         changes["community_enc"] = cipher(request).encrypt(changes.pop("community"))
+    if "community_write" in changes:
+        value = changes.pop("community_write").strip()
+        changes["community_write_enc"] = cipher(request).encrypt(value) if value else None
     if "name" in changes:
         changes["name"] = changes["name"].strip()
     if changes:

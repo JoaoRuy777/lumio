@@ -177,12 +177,28 @@ class Processor:
                                "severity": ref.severity, "olt_id": ctx.olt_id})
             log.info("alarme %s (%s) aberto em %.0f ms", ref.kind, ref.severity, row["latency_ms"])
             maintenance = await self._maintenance_window(ctx, pon_id)
+            command = await self._reboot_command(ctx, ref.kind, onu_id)
             if maintenance:                  # manutenção programada: aparece no painel, mas sem aviso
                 await ctx.conn.execute("UPDATE alarms SET maintenance_id = $2 WHERE id = $1", row["id"], maintenance)
                 log.info("alarme %s em janela de manutenção: sem notificação", ref.kind)
+            elif command:                    # a ONU caiu porque mandaram reiniciar: sem chamado nem aviso
+                await ctx.conn.execute("UPDATE alarms SET command_id = $2 WHERE id = $1", row["id"], command)
+                log.info("ONU fora por reinício pedido na Lumio: sem notificação")
             elif parent_id is None:          # ONU dentro de um rompimento já avisado: não avisa de novo
                 await self._enqueue_opened(ctx, row["id"], ref)
         return row["id"]
+
+    async def _reboot_command(self, ctx: Ctx, kind: str, onu_id: UUID | None) -> UUID | None:
+        """Reinício pedido na Lumio nos últimos minutos para esta ONU (a queda é esperada)."""
+        if kind != "onu_offline" or onu_id is None:
+            return None
+        return await ctx.conn.fetchval(
+            "SELECT id FROM onu_commands WHERE onu_id = $1 AND action = 'reboot' AND status IN ('sent', 'done') "
+            "AND created_at > $2::timestamptz - interval '5 minutes' "
+            "AND created_at <= $2::timestamptz + interval '1 minute' "
+            "ORDER BY created_at DESC LIMIT 1",
+            onu_id, ctx.ts,
+        )
 
     async def _maintenance_window(self, ctx: Ctx, pon_id: UUID | None) -> UUID | None:
         """Janela de manutenção ativa no instante do evento: da OLT inteira ou da PON do alarme."""

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { acsLink, api, query, type AtRiskOnu, type Alarm, type Customer, type Me, type Onu, type Page, type Readings } from "../api";
 import { AlarmTable } from "../components/AlarmTable";
+import { OnuReboot } from "../components/OnuReboot";
 import { RxChart, type Outage } from "../components/RxChart";
 import { Card, Loading } from "../components/ui";
 import { ago, dateTime, dbm, RX_LIMIT_DBM } from "../format";
@@ -106,12 +107,17 @@ export function OnuPage() {
             </a>
           )}
         </div>
-        <p className="text-sm text-slate-600">
-          <Link className="hover:underline" to={`/olts/${o.olt_id}`}>
-            {o.olt_name}
-          </Link>{" "}
-          · PON {o.pon} · ONU {o.onu_index}
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <p className="text-sm text-slate-600">
+            <Link className="hover:underline" to={`/olts/${o.olt_id}`}>
+              {o.olt_name}
+            </Link>{" "}
+            · PON {o.pon} · ONU {o.onu_index}
+          </p>
+          <div className="w-full max-w-md sm:w-auto">
+            <OnuReboot onuId={o.id} online={o.online} />
+          </div>
+        </div>
       </div>
 
       {c ? (

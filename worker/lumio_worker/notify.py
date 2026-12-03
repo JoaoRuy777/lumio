@@ -238,7 +238,7 @@ ESCALATE_SQL = """
         JOIN notification_channels c ON c.id = r.channel_id AND c.enabled
         JOIN alarms a ON a.tenant_id = r.tenant_id
         WHERE r.enabled AND a.parent_id IS NULL AND a.status <> 'cleared'
-          AND a.assigned_to IS NULL AND a.work_closed_at IS NULL AND a.maintenance_id IS NULL
+          AND a.assigned_to IS NULL AND a.work_closed_at IS NULL AND a.maintenance_id IS NULL AND a.command_id IS NULL
           AND a.created_at <= now() - make_interval(mins => r.after_minutes)
           AND (CASE a.severity WHEN 'critical' THEN 0 WHEN 'major' THEN 1 WHEN 'minor' THEN 2 ELSE 3 END)
               <= (CASE r.min_severity WHEN 'critical' THEN 0 WHEN 'major' THEN 1 WHEN 'minor' THEN 2 ELSE 3 END)

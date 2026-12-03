@@ -79,6 +79,11 @@ simulador ──SNMP/traps──▶ coletor ──Redis Stream──▶ worker �
   provedor (Minha conta → ACS TR-069) e a página de cada ONU ganha o botão
   **Abrir no ACS**, que abre `<acs>/abrir?serial=<serial>` numa aba nova. O login
   é o do próprio ACS; a Lumio não guarda credencial dele.
+- **Reiniciar ONU** (página da ONU): com confirmação e motivo, registrado na
+  auditoria. A API só grava o pedido; o coletor, que está na rede do provedor, é
+  avisado pelo Redis, manda o reset à OLT por SNMP (community de escrita do
+  cadastro da OLT, ou a de leitura) e devolve o resultado. A queda causada pelo
+  reinício aparece no painel marcada como "Reinício", sem chamado nem aviso.
 - **Banco** (`db/`): Postgres 17 com Row-Level Security por tenant; migrações
   em SQL puro aplicadas pelo serviço `migrate`.
 - **Desempenho** (`scripts/bench/`): teste de carga com o simulador em vários
@@ -249,6 +254,8 @@ Documentação interativa em http://localhost:8000/api/docs. Principais rotas:
 | `GET /api/alarms` | alarmes: `status` (`open`, `cleared`, `all`...), `severity`, `olt_id`, `onu_id`, `parent_id`, `from`/`to` |
 | `POST /api/alarms/{id}/ack` | reconhecer (vale também para as ONUs de um rompimento) |
 | `GET /api/events` | avisos em tempo real (SSE) do provedor logado |
+| `POST /api/onus/{id}/reboot`, `GET /api/onus/{id}/commands` | reiniciar a ONU e acompanhar o comando (pendente → enviado → concluído/falhou) |
+| `POST /api/internal/collector/commands/claim`, `.../{id}/result` | coletor: pega os comandos pendentes e devolve o resultado (token de serviço) |
 | `GET/PUT /api/acs-link` | endereço do ACS TR-069 (admin; `{"url": ""}` desliga o botão); também vem em `acs_url` no `/api/auth/me` |
 | `/api/notification-channels` | canais (CRUD; criar e remover exigem admin); `POST …/{id}/test`, `GET …/{id}/deliveries`, `POST …/{id}/rotate-secret` |
 | `GET /api/reports/availability` | disponibilidade por OLT e piores ONUs; `from`, `to` (com fuso), `format=json|csv|pdf` |

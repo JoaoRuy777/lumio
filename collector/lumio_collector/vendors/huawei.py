@@ -19,6 +19,7 @@ HUAWEI = (1, 3, 6, 1, 4, 1, 2011)
 XPON = HUAWEI + (6, 128, 1, 1, 2)
 ONT_SN = XPON + (43, 1, 3)
 ONT_RUN_STATUS = XPON + (46, 1, 15)
+ONT_RESET = XPON + (46, 1, 2)           # hwGponDeviceOntControlReset: SET 1 reinicia (precisa de community de escrita)
 ONT_TX_POWER = XPON + (51, 1, 3)
 ONT_RX_POWER = XPON + (51, 1, 4)
 ENTITY = HUAWEI + (5, 25, 31, 1, 1, 1, 1)
@@ -41,6 +42,14 @@ def pon_name(ifindex: int) -> str:
     """4194304000 + slot*8192 + port*256 -> "0/slot/port"."""
     rest = ifindex - PON_IFINDEX_BASE
     return f"0/{rest // 8192}/{(rest % 8192) // 256}"
+
+
+def pon_ifindex(pon: str) -> int:
+    """"0/slot/port" -> ifIndex (o inverso de pon_name)."""
+    frame, slot, port = (int(x) for x in pon.split("/"))
+    if frame != 0:
+        raise ValueError(f"PON {pon}: só o frame 0 é suportado")
+    return PON_IFINDEX_BASE + slot * 8192 + port * 256
 
 
 def _suffix(oid: Oid, base: Oid) -> Oid:
@@ -106,6 +115,9 @@ class HuaweiDriver:
             temperature=max((float(v) for v in temp.values()), default=None),
             uptime_s=int(up[SYS_UPTIME]) / 100,
         )
+
+    async def reboot_onu(self, client: SnmpClient, t: Target, pon: str, onu: int) -> None:
+        await client.set_int(t, ONT_RESET + (pon_ifindex(pon), onu), 1)
 
     def parse_trap(self, trap_oid: Oid, binds: dict[Oid, object]) -> TrapEvent | None:
         kind = TRAPS.get(tuple(trap_oid))

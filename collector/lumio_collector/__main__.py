@@ -15,6 +15,7 @@ import os
 
 import yaml
 
+from .commands import CommandRunner
 from .poller import OltConfig, OltWorker, probe
 from .registry import ApiRegistry
 from .sink import RedisStreamSink, StdoutSink
@@ -46,8 +47,9 @@ async def run_api(api_url: str, token: str, trap_listen: str, interval: float) -
     host, _, port = trap_listen.rpartition(":")
     receiver = await start_trap_receiver([], host, int(port))
     registry = ApiRegistry(api_url, token, client, sink, receiver, interval=interval)
+    commands = CommandRunner(api_url, token, client, redis_url)       # reiniciar ONU pedido no painel
     logging.getLogger("lumio_collector").info("lendo OLTs de %s a cada %.0f s", api_url, interval)
-    await registry.run()
+    await asyncio.gather(registry.run(), commands.run())
 
 
 async def run_probe(address: str, community: str) -> int:
