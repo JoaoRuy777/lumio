@@ -16,6 +16,7 @@ const CATEGORIES: { value: AuditCategory | ""; label: string }[] = [
   { value: "maintenance", label: "Manutenção" },
   { value: "customer", label: "Clientes" },
   { value: "status_page", label: "Página pública" },
+  { value: "acs", label: "ACS TR-069" },
 ];
 
 // ações de segurança ganham destaque

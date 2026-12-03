@@ -3,6 +3,7 @@ import { api, ApiError, session, type Me } from "../api";
 import { Button, Card, Field, inputClass } from "../components/ui";
 import { roleLabel } from "./UsersPage";
 import { StatusPageSettings } from "../components/StatusPageSettings";
+import { AcsSettings } from "../components/AcsSettings";
 
 export function AccountPage({ me }: { me: Me }) {
   const [form, setForm] = useState({ current: "", next: "", confirm: "" });
@@ -93,6 +94,7 @@ export function AccountPage({ me }: { me: Me }) {
         </form>
       </Card>
       {me.role === "admin" && <StatusPageSettings />}
+      {me.role === "admin" && <AcsSettings />}
     </div>
   );
 }

@@ -15,6 +15,13 @@ export interface Me {
   tenant_id: string;
   tenant_name: string;
   olts: PlanUsage;
+  /** Painel do ACS TR-069 do provedor; null = botão "Abrir no ACS" escondido. */
+  acs_url?: string | null;
+}
+
+/** Link que abre a ONU no ACS TR-069 (o ACS acha o equipamento pelo serial, em qualquer formato). */
+export function acsLink(acsUrl: string, serial: string): string {
+  return `${acsUrl.replace(/\/+$/, "")}/abrir?serial=${encodeURIComponent(serial)}`;
 }
 
 export interface Olt {
@@ -519,7 +526,7 @@ export interface EscalationRule {
 
 // ------------------------------------------------------------------ auditoria
 
-export type AuditCategory = "auth" | "user" | "olt" | "channel" | "escalation" | "maintenance" | "customer" | "status_page";
+export type AuditCategory = "auth" | "user" | "olt" | "channel" | "escalation" | "maintenance" | "customer" | "status_page" | "acs";
 
 export interface AuditEntry {
   id: string;

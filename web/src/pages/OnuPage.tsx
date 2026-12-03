@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { api, query, type AtRiskOnu, type Alarm, type Customer, type Onu, type Page, type Readings } from "../api";
+import { acsLink, api, query, type AtRiskOnu, type Alarm, type Customer, type Me, type Onu, type Page, type Readings } from "../api";
 import { AlarmTable } from "../components/AlarmTable";
 import { RxChart, type Outage } from "../components/RxChart";
 import { Card, Loading } from "../components/ui";
@@ -30,6 +30,7 @@ export function OnuPage() {
     refetchInterval: 60_000,
   });
 
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/auth/me") });
   const customer = useQuery({ queryKey: ["customers", "onu", id], queryFn: () => api<Customer | null>(`/onus/${id}/customer`) });
   const risk = useQuery({ queryKey: ["at-risk"], queryFn: () => api<AtRiskOnu[]>("/onus-at-risk"), refetchInterval: 60_000 });
   const trend = risk.data?.find((r) => r.onu_id === id);
@@ -61,6 +62,17 @@ export function OnuPage() {
         <div className="mt-1 flex flex-wrap items-center gap-3">
           <h1 className="font-mono text-2xl font-bold tracking-tight">{o.serial ?? "ONU sem serial"}</h1>
           <OnuState online={o.online} />
+          {me.data?.acs_url && o.serial && (
+            <a
+              href={acsLink(me.data.acs_url, o.serial)}
+              target="_blank"
+              rel="noreferrer"
+              className="ml-auto rounded-md border border-slate-300 bg-surface px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
+              title="Abre esta ONU no ACS TR-069 (Wi-Fi, PPPoE, reiniciar) numa aba nova"
+            >
+              Abrir no ACS ↗
+            </a>
+          )}
         </div>
         <p className="text-sm text-slate-600">
           <Link className="hover:underline" to={`/olts/${o.olt_id}`}>

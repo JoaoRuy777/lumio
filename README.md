@@ -67,6 +67,10 @@ simulador ──SNMP/traps──▶ coletor ──Redis Stream──▶ worker �
 - **Sinal piorando** (manutenção preventiva): regressão linear da potência nas
   últimas 24 h aponta as ONUs que vão passar do limite de alarme em até 7 dias,
   antes de o cliente cair.
+- **Integração com o ACS TR-069**: o administrador informa o endereço do ACS do
+  provedor (Minha conta → ACS TR-069) e a página de cada ONU ganha o botão
+  **Abrir no ACS**, que abre `<acs>/abrir?serial=<serial>` numa aba nova. O login
+  é o do próprio ACS; a Lumio não guarda credencial dele.
 - **Banco** (`db/`): Postgres 17 com Row-Level Security por tenant; migrações
   em SQL puro aplicadas pelo serviço `migrate`.
 - **Desempenho** (`scripts/bench/`): teste de carga com o simulador em vários
@@ -237,6 +241,7 @@ Documentação interativa em http://localhost:8000/api/docs. Principais rotas:
 | `GET /api/alarms` | alarmes: `status` (`open`, `cleared`, `all`...), `severity`, `olt_id`, `onu_id`, `parent_id`, `from`/`to` |
 | `POST /api/alarms/{id}/ack` | reconhecer (vale também para as ONUs de um rompimento) |
 | `GET /api/events` | avisos em tempo real (SSE) do provedor logado |
+| `GET/PUT /api/acs-link` | endereço do ACS TR-069 (admin; `{"url": ""}` desliga o botão); também vem em `acs_url` no `/api/auth/me` |
 | `/api/notification-channels` | canais (CRUD; criar e remover exigem admin); `POST …/{id}/test`, `GET …/{id}/deliveries`, `POST …/{id}/rotate-secret` |
 | `GET /api/reports/availability` | disponibilidade por OLT e piores ONUs; `from`, `to` (com fuso), `format=json|csv|pdf` |
 | `GET /api/reports/alarms` | alarmes do período, por tipo e MTTR; mesmos parâmetros |

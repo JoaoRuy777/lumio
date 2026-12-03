@@ -74,14 +74,14 @@ async def login(body: LoginIn, request: Request) -> TokenOut:
 @router.get("/me", response_model=MeOut)
 async def me(user: User, db: TenantDb) -> MeOut:
     row = await db.fetchrow(
-        "SELECT u.email, u.name, u.role, t.name AS tenant_name, t.olt_limit, "
+        "SELECT u.email, u.name, u.role, t.name AS tenant_name, t.olt_limit, t.acs_url, "
         "       (SELECT count(*) FROM olts) AS olts_used "
         "FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = $1", user.user_id)
     if row is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "usuário não existe mais")
     return MeOut(user_id=user.user_id, email=row["email"], name=row["name"], role=row["role"],
                  tenant_id=user.tenant_id, tenant_name=row["tenant_name"],
-                 olts=PlanUsage(used=row["olts_used"], limit=row["olt_limit"]))
+                 olts=PlanUsage(used=row["olts_used"], limit=row["olt_limit"]), acs_url=row["acs_url"])
 
 
 # ------------------------------------------------------------------ senha

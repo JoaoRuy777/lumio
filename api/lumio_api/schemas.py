@@ -74,6 +74,7 @@ class MeOut(BaseModel):
     tenant_id: UUID
     tenant_name: str
     olts: PlanUsage
+    acs_url: str | None = None      # painel do ACS TR-069 (botão "Abrir no ACS"); None = sem integração
 
 # ------------------------------------------------------------------ OLTs
 

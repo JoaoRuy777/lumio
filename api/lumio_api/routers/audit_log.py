@@ -42,9 +42,10 @@ ACTION_LABEL = {
     "customer.delete": "Removeu cliente",
     "assistant.ask": "Perguntou ao assistente de IA",
     "status_page.update": "Alterou a página pública de status",
+    "acs.update": "Alterou o endereço do ACS TR-069",
 }
 
-Category = Literal["auth", "user", "olt", "channel", "escalation", "maintenance", "customer", "assistant", "status_page"]
+Category = Literal["auth", "user", "olt", "channel", "escalation", "maintenance", "customer", "assistant", "status_page", "acs"]
 
 
 class AuditEntry(BaseModel):

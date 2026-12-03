@@ -56,6 +56,7 @@ describe("senha", () => {
     const calls = mockApi({
       "POST /auth/password": () => ({ json: { access_token: "token-novo", token_type: "bearer" } }),
       "GET /status-page": () => ({ json: { enabled: false, slug: "provedor-a" } }),
+      "GET /acs-link": () => ({ json: { url: null } }),
     });
     renderWithQuery(<AccountPage me={me} />);
     await userEvent.type(screen.getByLabelText("Senha atual"), "senha-forte-123");
