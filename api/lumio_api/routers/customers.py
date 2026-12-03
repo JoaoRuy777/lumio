@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from .. import trend
 from ..audit import audit
 from ..deps import Admin, TenantDb, User
+from .ctos import CtoOut, fetch_ctos
 
 router = APIRouter(tags=["clientes e mapa"])
 
@@ -41,6 +42,9 @@ class CustomerOut(BaseModel):
     rx_dbm: float | None
     state: State
     ticket_id: UUID | None       # chamado aberto que afeta o cliente (o rompimento, se houver)
+    cto_id: UUID | None = None   # caixa (CTO) e porta onde o drop do cliente está ligado
+    cto_name: str | None = None
+    cto_port: int | None = None
 
 
 class CustomerPage(BaseModel):
@@ -79,6 +83,7 @@ class MapOlt(BaseModel):
 class MapOut(BaseModel):
     olts: list[MapOlt]
     customers: list[CustomerOut]
+    ctos: list[CtoOut] = []
 
 
 CUSTOMER_SELECT = """
@@ -88,7 +93,7 @@ CUSTOMER_SELECT = """
         ORDER BY a.onu_id, a.created_at DESC
     ), risk AS ({trend})
     SELECT c.*, c.onu_serial AS serial, n.id AS onu_id, n.olt_id, o.name AS olt_name, p.name AS pon, n.onu_index,
-           n.rx_dbm, ot.ticket_id,
+           n.rx_dbm, ot.ticket_id, t.name AS cto_name,
            CASE WHEN n.id IS NULL OR n.online IS NULL THEN 'unknown'
                 WHEN NOT n.online THEN 'offline'
                 WHEN n.rx_dbm < {limit} THEN 'low'
@@ -100,6 +105,7 @@ CUSTOMER_SELECT = """
     LEFT JOIN pon_ports p ON p.id = n.pon_id
     LEFT JOIN open_tickets ot ON ot.onu_id = n.id
     LEFT JOIN risk ON risk.onu_id = n.id
+    LEFT JOIN ctos t ON t.id = c.cto_id
 """.format(trend=trend.TREND_SQL, limit=trend.RX_LIMIT_DBM)
 
 
@@ -154,6 +160,8 @@ COLUMNS = {
     "plan": ("plano", "plan"),
     "lat": ("latitude", "lat"),
     "lon": ("longitude", "lon", "lng"),
+    "cto": ("cto", "caixa", "cto_nome", "nome_cto"),
+    "cto_port": ("porta", "porta_cto", "cto_porta"),
 }
 
 
@@ -171,7 +179,9 @@ def _coord(value: str, lo: float, hi: float) -> float | None:
     return v
 
 
-def parse_csv(text: str) -> tuple[list[tuple[int, dict]], list[ImportError_]]:
+def parse_csv(text: str) -> tuple[list[tuple[int, dict]], list[ImportError_], bool]:
+    """Linhas válidas, erros e se o arquivo traz a coluna de CTO (sem ela, a CTO de quem já
+    existe fica como está)."""
     text = text.lstrip("﻿")
     first = text.split("\n", 1)[0]
     delimiter = ";" if first.count(";") > first.count(",") else ","
@@ -200,31 +210,82 @@ def parse_csv(text: str) -> tuple[list[tuple[int, dict]], list[ImportError_]]:
                 "serial": serial, "name": name[:200], "code": get("code") or None, "phone": get("phone") or None,
                 "address": get("address") or None, "district": get("district") or None, "city": get("city") or None,
                 "plan": get("plan") or None, "lat": _coord(get("lat"), -90, 90), "lon": _coord(get("lon"), -180, 180),
+                "cto": get("cto") or None, "cto_port": _port(get("cto_port")),
             }))
         except ValueError as e:
             errors.append(ImportError_(line=line_no, error=str(e)))
     if len(rows) > 50_000:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "máximo de 50 mil clientes por arquivo")
-    return rows, errors
+    return rows, errors, "cto" in index
+
+
+def _port(value: str) -> int | None:
+    if not value.strip():
+        return None
+    try:
+        port = int(value.strip())
+    except ValueError:
+        raise ValueError(f"porta da CTO inválida: {value}")
+    if not 1 <= port <= 128:
+        raise ValueError(f"porta da CTO fora do intervalo (1 a 128): {value}")
+    return port
+
+
+async def _link_ctos(db, rows: list[tuple[int, dict]], errors: list[ImportError_]) -> list[tuple[int, dict]]:
+    """Troca o nome da CTO pelo id e confere a porta (existe na CTO e está livre). Linha com
+    problema vai para os erros. Quem está no arquivo solta a porta antiga antes (assim dá para
+    trocar dois clientes de porta no mesmo arquivo)."""
+    ctos = {r["name"].lower(): r for r in await db.fetch("SELECT id, name, ports FROM ctos")}
+    serials = [r["serial"] for _, r in rows]
+    await db.execute("UPDATE customers SET cto_id = NULL, cto_port = NULL WHERE onu_serial = ANY($1::text[])", serials)
+    taken = {(r["cto_id"], r["cto_port"]) for r in await db.fetch(
+        "SELECT cto_id, cto_port FROM customers WHERE cto_id IS NOT NULL AND cto_port IS NOT NULL")}
+    ok = []
+    for line, r in rows:
+        r["cto_id"] = None
+        if r["cto"]:
+            cto = ctos.get(r["cto"].lower())
+            port = r["cto_port"]
+            if cto is None:
+                errors.append(ImportError_(line=line, error=f"CTO {r['cto']} não cadastrada (importe as CTOs antes)"))
+                continue
+            if port is not None and port > cto["ports"]:
+                errors.append(ImportError_(line=line, error=f"a CTO {cto['name']} tem {cto['ports']} portas (porta {port})"))
+                continue
+            if port is not None and (cto["id"], port) in taken:
+                errors.append(ImportError_(line=line, error=f"porta {port} da CTO {cto['name']} já está ocupada"))
+                continue
+            r["cto_id"] = cto["id"]
+            if port is not None:
+                taken.add((cto["id"], port))
+        else:
+            r["cto_port"] = None
+        ok.append((line, r))
+    return ok
 
 
 @router.post("/customers/import", response_model=ImportResult,
              summary="Importa clientes de um CSV (serial;nome;telefone;endereco;bairro;cidade;plano;latitude;longitude)")
 async def import_customers(body: ImportIn, user: Admin, db: TenantDb, request: Request) -> ImportResult:
-    rows, errors = parse_csv(body.csv)
+    rows, errors, has_cto = parse_csv(body.csv)
+    if has_cto:
+        rows = await _link_ctos(db, rows, errors)
+        errors.sort(key=lambda e: e.line)
+    cto_set = ", cto_id = EXCLUDED.cto_id, cto_port = EXCLUDED.cto_port" if has_cto else ""
     created = updated = 0
     for _, r in rows:
         inserted = await db.fetchval(
-            """
-            INSERT INTO customers (tenant_id, onu_serial, code, name, phone, address, district, city, plan, lat, lon)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            f"""
+            INSERT INTO customers (tenant_id, onu_serial, code, name, phone, address, district, city, plan, lat, lon,
+                                   cto_id, cto_port)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             ON CONFLICT (tenant_id, onu_serial) DO UPDATE SET
                 code = EXCLUDED.code, name = EXCLUDED.name, phone = EXCLUDED.phone, address = EXCLUDED.address,
                 district = EXCLUDED.district, city = EXCLUDED.city, plan = EXCLUDED.plan,
-                lat = EXCLUDED.lat, lon = EXCLUDED.lon, updated_at = now()
+                lat = EXCLUDED.lat, lon = EXCLUDED.lon{cto_set}, updated_at = now()
             RETURNING (xmax = 0)
             """, user.tenant_id, r["serial"], r["code"], r["name"], r["phone"], r["address"], r["district"],
-            r["city"], r["plan"], r["lat"], r["lon"])
+            r["city"], r["plan"], r["lat"], r["lon"], r.get("cto_id"), r.get("cto_port"))
         created += inserted
         updated += not inserted
     unmatched = await db.fetchval(
@@ -268,7 +329,7 @@ async def network_map(user: User, db: TenantDb) -> MapOut:
                 lon = sum(c.lon for c in mine) / len(mine)
         olts.append(MapOlt(id=o["id"], name=o["name"], lat=lat, lon=lon, located=located, reachable=o["reachable"],
                            onus_total=o["onus_total"], onus_online=o["onus_online"], open_alarms=o["open_alarms"]))
-    return MapOut(olts=olts, customers=customers)
+    return MapOut(olts=olts, customers=customers, ctos=await fetch_ctos(db))
 
 
 @router.get("/onus-at-risk", summary="ONUs com sinal piorando: devem passar do limite de alarme em até 7 dias")

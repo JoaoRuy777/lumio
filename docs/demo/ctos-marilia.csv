@@ -1,0 +1,52 @@
+﻿nome;olt;pon;splitter;portas;latitude;longitude;endereco;observacoes
+CTO-CEN-001;olt-centro;0/1/0;1:8;8;-22.211177;-49.942194;Rua Paraná, poste 25;
+CTO-CEN-002;olt-centro;0/1/0;1:8;8;-22.210066;-49.940875;Rua Paraná, poste 65;
+CTO-CEN-003;olt-centro;0/1/0;1:8;8;-22.208926;-49.941753;Rua Paraná, poste 63;
+CTO-CEN-004;olt-centro;0/1/1;1:8;8;-22.205766;-49.949772;Rua Sete de Setembro, poste 52;
+CTO-CEN-005;olt-centro;0/1/1;1:8;8;-22.204853;-49.948334;Rua Sete de Setembro, poste 35;
+CTO-CEN-006;olt-centro;0/1/1;1:8;8;-22.203342;-49.947881;Rua Sete de Setembro, poste 49;
+CTO-CEN-007;olt-centro;0/1/2;1:8;8;-22.223644;-49.954021;Rua dos Jacarandás, poste 9;
+CTO-CEN-008;olt-centro;0/1/2;1:8;8;-22.222409;-49.953594;Rua dos Jacarandás, poste 8;
+CTO-CEN-009;olt-centro;0/1/2;1:8;8;-22.221154;-49.953560;Rua dos Jacarandás, poste 67;
+CTO-CEN-010;olt-centro;0/1/3;1:8;8;-22.207890;-49.947413;Rua Bom Jesus, poste 9;
+CTO-CEN-011;olt-centro;0/1/3;1:8;8;-22.206291;-49.947336;Rua Bom Jesus, poste 25;
+CTO-CEN-012;olt-centro;0/1/3;1:8;8;-22.204407;-49.945740;Rua Bom Jesus, poste 75;
+CTO-ZN-001;olt-zona-norte;0/1/0;1:8;8;-22.195978;-49.943188;Rua XV de Novembro, poste 55;
+CTO-ZN-002;olt-zona-norte;0/1/0;1:8;8;-22.195687;-49.941730;Rua XV de Novembro, poste 69;
+CTO-ZN-003;olt-zona-norte;0/1/0;1:8;8;-22.195220;-49.941495;Rua XV de Novembro, poste 64;
+CTO-ZN-004;olt-zona-norte;0/1/0;1:8;8;-22.194226;-49.942302;Rua XV de Novembro, poste 46;
+CTO-ZN-005;olt-zona-norte;0/1/0;1:8;8;-22.193055;-49.940819;Rua XV de Novembro, poste 65;
+CTO-ZN-006;olt-zona-norte;0/1/1;1:8;8;-22.195111;-49.955107;Rua das Orquídeas, poste 2;
+CTO-ZN-007;olt-zona-norte;0/1/1;1:8;8;-22.194440;-49.955578;Rua das Orquídeas, poste 55;
+CTO-ZN-008;olt-zona-norte;0/1/1;1:8;8;-22.194327;-49.954433;Rua das Orquídeas, poste 54;
+CTO-ZN-009;olt-zona-norte;0/1/1;1:8;8;-22.193940;-49.954171;Rua das Orquídeas, poste 4;
+CTO-ZN-010;olt-zona-norte;0/1/1;1:8;8;-22.192286;-49.954464;Rua das Orquídeas, poste 15;
+CTO-ZS-001;olt-zona-sul;0/1/0;1:8;8;-22.245289;-49.937024;Rua Esperança, poste 22;
+CTO-ZS-002;olt-zona-sul;0/1/0;1:8;8;-22.243702;-49.936893;Rua Esperança, poste 53;
+CTO-ZS-003;olt-zona-sul;0/1/0;1:8;8;-22.243289;-49.935512;Rua Esperança, poste 76;
+CTO-ZS-004;olt-zona-sul;0/1/1;1:8;8;-22.241803;-49.942632;Rua Sete de Setembro, poste 11;
+CTO-ZS-005;olt-zona-sul;0/1/1;1:8;8;-22.240116;-49.942422;Rua Sete de Setembro, poste 20;
+CTO-ZS-006;olt-zona-sul;0/1/1;1:8;8;-22.239355;-49.941684;Rua Sete de Setembro, poste 78;
+CTO-ZS-007;olt-zona-sul;0/1/2;1:8;8;-22.234578;-49.946922;Rua Bahia, poste 44;
+CTO-ZS-008;olt-zona-sul;0/1/2;1:8;8;-22.233043;-49.948133;Rua Bahia, poste 39;
+CTO-ZS-009;olt-zona-sul;0/1/2;1:8;8;-22.231350;-49.946346;Rua Bahia, poste 64;
+CTO-ZS-010;olt-zona-sul;0/1/3;1:8;8;-22.240150;-49.942610;Rua das Acácias, poste 75;
+CTO-ZS-011;olt-zona-sul;0/1/3;1:8;8;-22.239469;-49.941848;Rua das Acácias, poste 57;
+CTO-ZS-012;olt-zona-sul;0/1/3;1:8;8;-22.238211;-49.941030;Rua das Acácias, poste 64;
+CTO-IND-001;olt-industrial;0/1/0;1:8;8;-22.208607;-49.911353;Avenida das Indústrias, poste 14;
+CTO-IND-002;olt-industrial;0/1/0;1:8;8;-22.207181;-49.910409;Avenida das Indústrias, poste 57;
+CTO-IND-003;olt-industrial;0/1/0;1:8;8;-22.205918;-49.909741;Avenida das Indústrias, poste 61;
+CTO-IND-004;olt-industrial;0/1/1;1:8;8;-22.210570;-49.912265;Rua dos Jacarandás, poste 29;
+CTO-IND-005;olt-industrial;0/1/1;1:8;8;-22.208643;-49.913795;Rua dos Jacarandás, poste 14;
+CTO-IND-006;olt-industrial;0/1/1;1:8;8;-22.207890;-49.912159;Rua dos Jacarandás, poste 79;
+CTO-RUR-001;olt-rural;0/1/0;1:8;8;-22.250393;-49.987893;Avenida das Indústrias, poste 68;
+CTO-RUR-002;olt-rural;0/1/0;1:8;8;-22.248759;-49.985916;Avenida das Indústrias, poste 77;
+CTO-RUR-003;olt-rural;0/1/0;1:8;8;-22.247505;-49.986983;Avenida das Indústrias, poste 65;
+CTO-RUR-004;olt-rural;0/1/1;1:8;8;-22.249290;-49.984865;Rua Minas Gerais, poste 67;
+CTO-RUR-005;olt-rural;0/1/1;1:8;8;-22.248076;-49.984914;Rua Minas Gerais, poste 11;
+CTO-RUR-006;olt-rural;0/1/1;1:8;8;-22.246545;-49.984849;Rua Minas Gerais, poste 29;
+CTO-CEN-013;olt-centro;0/1/0;1:16;16;-22.212412;-49.951045;Loteamento novo (expansão);instalada para novos clientes
+CTO-ZN-011;olt-zona-norte;0/1/0;1:16;16;-22.193466;-49.945069;Loteamento novo (expansão);instalada para novos clientes
+CTO-ZS-013;olt-zona-sul;0/1/0;1:16;16;-22.234819;-49.940111;Loteamento novo (expansão);instalada para novos clientes
+CTO-IND-007;olt-industrial;0/1/0;1:16;16;-22.208150;-49.917374;Loteamento novo (expansão);instalada para novos clientes
+CTO-RUR-007;olt-rural;0/1/0;1:16;16;-22.240025;-49.988718;Loteamento novo (expansão);instalada para novos clientes

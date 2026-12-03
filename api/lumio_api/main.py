@@ -14,7 +14,7 @@ from lumio_collector.snmp import SnmpClient
 
 from .config import Settings
 from .db import create_pool
-from .routers import (acs, alarms, assistant, audit_log, auth, channels, customers, escalation, events, internal,
+from .routers import (acs, alarms, assistant, audit_log, auth, channels, ctos, customers, escalation, events, internal,
                       maintenance, network, olts, overview, reports, status_page, users)
 from .security import Cipher
 
@@ -79,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(reports.router)
     api.include_router(users.router)
     api.include_router(customers.router)
+    api.include_router(ctos.router)
     api.include_router(maintenance.router)
     api.include_router(escalation.router)
     api.include_router(audit_log.router)

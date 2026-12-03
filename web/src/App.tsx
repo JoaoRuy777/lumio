@@ -25,6 +25,7 @@ import { NotificationsPage } from "./pages/NotificationsPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { CustomersPage } from "./pages/CustomersPage";
+import { CtosPage } from "./pages/CtosPage";
 // mapa e modo TV trazem o Leaflet: carregam só quando abrir
 const MapPage = lazy(() => import("./pages/MapPage").then((m) => ({ default: m.MapPage })));
 const TvPage = lazy(() => import("./pages/TvPage").then((m) => ({ default: m.TvPage })));
@@ -94,6 +95,7 @@ export function AppRoutes({ onLogout }: { onLogout: () => void }) {
         <Route path="manutencao" element={<MaintenancePage />} />
         <Route path="auditoria" element={<MeGate>{(me) => <AuditPage me={me} />}</MeGate>} />
         <Route path="clientes" element={<MeGate>{(me) => <CustomersPage me={me} />}</MeGate>} />
+        <Route path="ctos" element={<MeGate>{(me) => <CtosPage me={me} />}</MeGate>} />
         <Route
           path="onus/:id"
           element={
@@ -153,6 +155,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     items: [
       { to: "/olts", label: "OLTs", icon: "olts" },
       { to: "/onus", label: "ONUs", icon: "onus" },
+      { to: "/ctos", label: "CTOs", icon: "cto" },
       { to: "/manutencao", label: "Manutenções", icon: "maintenance" },
     ],
   },

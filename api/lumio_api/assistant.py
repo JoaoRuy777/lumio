@@ -184,8 +184,9 @@ async def tool_buscar_clientes(db, vault, args) -> dict:
         return {"erro": "informe ao menos 2 letras (nome, código, serial, rua ou bairro)"}
     rows = await db.fetch(
         "SELECT c.name, c.code, c.phone, c.address, c.district, c.plan, c.onu_serial, n.online, n.rx_dbm, "
-        "       n.onu_index, o.name AS olt, p.name AS pon "
+        "       n.onu_index, o.name AS olt, p.name AS pon, t.name AS cto, c.cto_port "
         "FROM customers c LEFT JOIN onus n ON n.tenant_id = c.tenant_id AND n.serial = c.onu_serial "
+        "LEFT JOIN ctos t ON t.id = c.cto_id "
         "LEFT JOIN olts o ON o.id = n.olt_id LEFT JOIN pon_ports p ON p.id = n.pon_id "
         "WHERE lower(c.name) LIKE $1 OR lower(coalesce(c.code, '')) LIKE $1 OR lower(c.onu_serial) LIKE $1 "
         "   OR lower(coalesce(c.address, '')) LIKE $1 OR lower(coalesce(c.district, '')) LIKE $1 "
@@ -194,6 +195,7 @@ async def tool_buscar_clientes(db, vault, args) -> dict:
         "cliente": vault.token("CLIENTE", r["name"]), "codigo": r["code"], "telefone": vault.token("TELEFONE", r["phone"]),
         "endereco": vault.token("ENDERECO", r["address"]), "bairro": r["district"], "plano": r["plan"],
         "serial_onu": r["onu_serial"], "onde": _where(r["olt"], r["pon"], r["onu_index"]) or "ONU não encontrada",
+        "cto": r["cto"] and (f"{r['cto']} porta {r['cto_port']}" if r["cto_port"] else r["cto"]),
         "situacao": "sem dados" if r["online"] is None else "online" if r["online"] else "offline",
         "sinal_dbm": r["rx_dbm"]} for r in rows]}
 
@@ -271,7 +273,7 @@ TOOLS: dict[str, tuple[Tool, str, dict]] = {
                          "linha do tempo com anotações, ONUs e clientes afetados.", {
         "alarme_id": {"type": "string", "description": "id do alarme (vem de listar_alarmes)"}}),
     "buscar_clientes": (tool_buscar_clientes, "Procura clientes por nome, código, serial da ONU, rua ou bairro; "
-                        "traz a situação da ONU e o sinal.", {"termo": {"type": "string"}}),
+                        "traz a situação da ONU, o sinal e o caminho (OLT, PON, CTO e porta).", {"termo": {"type": "string"}}),
     "sinal_onu": (tool_sinal_onu, "Histórico do sinal óptico (dBm) de uma ONU pelo serial: mínimo, máximo, "
                   "tendência por dia e previsão de quando passa do limite.", {
         "serial": {"type": "string"}, "horas": {"type": "integer", "description": "janela, padrão 24"}}),

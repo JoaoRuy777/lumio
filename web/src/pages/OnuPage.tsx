@@ -15,6 +15,38 @@ const RANGES = [
   { hours: 24 * 30, label: "30 dias" },
 ];
 
+type Step = { label: string; value: string | null | undefined; to?: string; missing?: string };
+
+/** Caminho de rede do cliente: OLT › PON › CTO (porta) › ONU › cliente. */
+function NetworkPath({ steps }: { steps: Step[] }) {
+  return (
+    <nav aria-label="Caminho de rede" className="mt-4 border-t border-slate-100 pt-3">
+      <p className="mb-2 text-xs text-slate-500">Caminho de rede</p>
+      <ol className="flex flex-wrap items-center gap-1.5 text-sm">
+        {steps.map((s, i) => (
+          <li key={s.label} className="flex items-center gap-1.5">
+            <div className={`rounded-lg border px-2.5 py-1 ${s.value ? "border-slate-200 bg-slate-50" : "border-dashed border-slate-300"}`}>
+              <p className="text-[10px] font-medium tracking-wide text-slate-500 uppercase">{s.label}</p>
+              {s.value && s.to ? (
+                <Link to={s.to} className="font-medium text-brand-700 hover:underline">
+                  {s.value}
+                </Link>
+              ) : (
+                <p className={s.value ? "font-medium" : "text-slate-400"}>{s.value ?? s.missing ?? "—"}</p>
+              )}
+            </div>
+            {i < steps.length - 1 && (
+              <span className="text-slate-400" aria-hidden>
+                ›
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
 export function OnuPage() {
   const { id } = useParams();
   const [hours, setHours] = useState(24);
@@ -118,6 +150,20 @@ export function OnuPage() {
               ver no mapa
             </Link>
           </div>
+          <NetworkPath
+            steps={[
+              { label: "OLT", value: o.olt_name, to: `/olts/${o.olt_id}` },
+              { label: "PON", value: o.pon },
+              {
+                label: "CTO",
+                value: c.cto_name ? `${c.cto_name}${c.cto_port ? ` · porta ${c.cto_port}` : ""}` : null,
+                to: c.cto_id ? `/ctos?cto=${c.cto_id}` : undefined,
+                missing: "não informada",
+              },
+              { label: "ONU", value: `${o.serial ?? "sem serial"} (#${o.onu_index})` },
+              { label: "Cliente", value: c.name },
+            ]}
+          />
         </section>
       ) : (
         customer.data === null && (

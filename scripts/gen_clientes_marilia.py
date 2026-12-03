@@ -7,6 +7,12 @@ semente fixa), com nome, telefone, endereço e coordenadas sorteados perto da
 região de cada OLT. Nomes e endereços são inventados; os bairros são de
 Marília apenas para o mapa fazer sentido. Saída: docs/demo/clientes-marilia.csv
 (no formato que a tela Clientes importa).
+
+Também gera as CTOs (docs/demo/ctos-marilia.csv, tela CTOs): os clientes de cada
+PON são agrupados por proximidade em caixas 1:8 (umas cheias, outras com portas
+livres), mais uma caixa 1:16 vazia por OLT (área de expansão, para a viabilidade).
+Importe as CTOs ANTES dos clientes. O sorteio das CTOs usa outra semente, então os
+clientes saem iguais aos de antes (só ganham as colunas cto e porta).
 """
 
 from __future__ import annotations
@@ -23,6 +29,8 @@ sys.path.insert(0, str(ROOT / "simulator"))
 from lumio_sim.model import Network  # noqa: E402
 
 OUT = ROOT / "docs" / "demo" / "clientes-marilia.csv"
+OUT_CTOS = ROOT / "docs" / "demo" / "ctos-marilia.csv"
+ABBR = {"olt-centro": "CEN", "olt-zona-norte": "ZN", "olt-zona-sul": "ZS", "olt-industrial": "IND", "olt-rural": "RUR"}
 
 # centro aproximado de cada região e bairros (para o mapa fazer sentido)
 REGIONS = {
@@ -52,6 +60,7 @@ def main() -> None:
     network = Network.from_config(cfg)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     rows, code = [], 10_000
+    by_pon: dict[tuple[str, str], list[list]] = {}
     for olt in network.olts.values():
         (lat0, lon0), districts = REGIONS[olt.name]
         for pon in olt.pons.values():
@@ -66,11 +75,48 @@ def main() -> None:
                     f"{street}, {rng.randint(10, 2400)}", district, "Marília", rng.choice(PLANS),
                     f"{plat + rng.gauss(0, 0.0012):.6f}", f"{plon + rng.gauss(0, 0.0012):.6f}",
                 ])
+                by_pon.setdefault((olt.name, pon.name), []).append(rows[-1])
+    ctos = make_ctos(by_pon)
     with OUT.open("w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
-        w.writerow(["serial", "codigo", "nome", "telefone", "endereco", "bairro", "cidade", "plano", "latitude", "longitude"])
+        w.writerow(["serial", "codigo", "nome", "telefone", "endereco", "bairro", "cidade", "plano", "latitude", "longitude",
+                    "cto", "porta"])
         w.writerows(rows)
+    with OUT_CTOS.open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["nome", "olt", "pon", "splitter", "portas", "latitude", "longitude", "endereco", "observacoes"])
+        w.writerows(ctos)
     print(f"{len(rows)} clientes fictícios em {OUT.relative_to(ROOT)}")
+    print(f"{len(ctos)} CTOs fictícias em {OUT_CTOS.relative_to(ROOT)}")
+
+
+def make_ctos(by_pon: dict[tuple[str, str], list[list]]) -> list[list]:
+    """Agrupa os clientes de cada PON em CTOs 1:8 e acrescenta a cada linha de cliente
+    (lista mutável) as colunas cto e porta. Devolve as linhas do CSV de CTOs."""
+    rng = random.Random(8)                     # semente própria: não mexe no sorteio dos clientes
+    ctos, seq = [], {}
+    for (olt, pon), clients in by_pon.items():
+        clients = sorted(clients, key=lambda r: (round(float(r[8]), 3), float(r[9])))   # vizinhos juntos
+        i = 0
+        while i < len(clients):
+            size = min(rng.choice([5, 6, 6, 7, 8]), len(clients) - i)
+            group = clients[i:i + size]
+            i += size
+            seq[olt] = seq.get(olt, 0) + 1
+            name = f"CTO-{ABBR[olt]}-{seq[olt]:03d}"
+            lat = sum(float(r[8]) for r in group) / len(group) + rng.gauss(0, 0.0002)
+            lon = sum(float(r[9]) for r in group) / len(group) + rng.gauss(0, 0.0002)
+            street = group[0][4].rsplit(",", 1)[0]
+            ctos.append([name, olt, pon, "1:8", 8, f"{lat:.6f}", f"{lon:.6f}", f"{street}, poste {rng.randint(1, 80)}", ""])
+            for port, r in enumerate(group, start=1):
+                r += [name, port]
+    for olt, ((lat0, lon0), _) in REGIONS.items():      # expansão: caixa nova, ainda sem clientes
+        seq[olt] = seq.get(olt, 0) + 1
+        pon = next(p for (o, p) in by_pon if o == olt)
+        ctos.append([f"CTO-{ABBR[olt]}-{seq[olt]:03d}", olt, pon, "1:16", 16,
+                     f"{lat0 + rng.uniform(-0.006, 0.006):.6f}", f"{lon0 + rng.uniform(-0.006, 0.006):.6f}",
+                     "Loteamento novo (expansão)", "instalada para novos clientes"])
+    return ctos
 
 
 if __name__ == "__main__":

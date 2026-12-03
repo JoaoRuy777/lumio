@@ -8,8 +8,8 @@ import { dbm } from "../format";
 
 const LIMIT = 50;
 const TEMPLATE =
-  "serial;codigo;nome;telefone;endereco;bairro;cidade;plano;latitude;longitude\n" +
-  "HWTC0877432D;C10009;Maria Souza;(14) 99999-0000;Rua das Palmeiras, 120;Centro;Marília;500 Mega;-22.2140;-49.9460\n";
+  "serial;codigo;nome;telefone;endereco;bairro;cidade;plano;latitude;longitude;cto;porta\n" +
+  "HWTC0877432D;C10009;Maria Souza;(14) 99999-0000;Rua das Palmeiras, 120;Centro;Marília;500 Mega;-22.2140;-49.9460;CTO-CEN-001;3\n";
 
 function StateDot({ state }: { state: CustomerState }) {
   return (
@@ -54,7 +54,11 @@ function Importer({ onDone }: { onDone: () => void }) {
       <div className="space-y-3 p-4 text-sm">
         <p className="text-slate-600">
           CSV com uma linha por cliente. Obrigatórios: <b>serial</b> da ONU e <b>nome</b>. Opcionais: código, telefone, endereço, bairro,
-          cidade, plano, latitude e longitude (para o mapa). Separador ";" ou ","; quem já existe (mesmo serial) é atualizado.
+          cidade, plano, latitude e longitude (para o mapa), e <b>cto</b> e <b>porta</b> onde o drop está ligado (cadastre as{" "}
+          <Link to="/ctos" className="font-medium text-brand-600 hover:underline">
+            CTOs
+          </Link>{" "}
+          antes). Separador ";" ou ","; quem já existe (mesmo serial) é atualizado.
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <label
@@ -221,6 +225,12 @@ export function CustomersPage({ me }: { me: Me }) {
                           <p className="text-xs text-slate-500">
                             {c.olt_name} · PON {c.pon} · ONU {c.onu_index}
                           </p>
+                        )}
+                        {c.cto_id && (
+                          <Link to={`/ctos?cto=${c.cto_id}`} className="block text-xs text-slate-500 hover:underline">
+                            CTO {c.cto_name}
+                            {c.cto_port ? ` · porta ${c.cto_port}` : ""}
+                          </Link>
                         )}
                       </td>
                       <td className={td}>

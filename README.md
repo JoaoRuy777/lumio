@@ -62,6 +62,14 @@ simulador ──SNMP/traps──▶ coletor ──Redis Stream──▶ worker �
   (Leaflet + OpenStreetMap) com OLTs e clientes coloridos pelo estado, quem está
   sem serviço pulsando e ligado à OLT. Base fictícia de Marília em
   `docs/demo/clientes-marilia.csv` (gerada por `scripts/gen_clientes_marilia.py`).
+- **CTOs, caminho de rede e viabilidade**: CTOs importadas por CSV (OLT, PON,
+  splitter, portas, localização) e cliente ligado à CTO e porta. A página da ONU
+  mostra o caminho completo (OLT › PON › CTO/porta › ONU › cliente); a tela CTOs
+  mostra a ocupação porta a porta e quais caixas ficaram sem serviço num
+  rompimento. No mapa, as CTOs aparecem coloridas pelo estado, e o modo
+  **viabilidade** (clique no mapa ou busca de endereço pelo OpenStreetMap) diz qual
+  CTO tem porta livre dentro do alcance do drop. CTOs fictícias em
+  `docs/demo/ctos-marilia.csv`.
 - **Modo TV do NOC** (`/tv`): tela de parede com números grandes, fila de
   chamados com cronômetro (vermelho se ninguém assumir em 15 min) e o mapa.
 - **Sinal piorando** (manutenção preventiva): regressão linear da potência nas

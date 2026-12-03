@@ -3,8 +3,9 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api, type Customer, type CustomerState, type MapData } from "../api";
 import { Card, Loading } from "../components/ui";
-import { NetworkMap, type FocusTarget } from "../components/NetworkMap";
-import { STATE_COLOR, STATE_LABEL } from "../mapStates";
+import { NetworkMap, type FocusTarget, type PickPoint } from "../components/NetworkMap";
+import { ViabilityPanel } from "../components/ViabilityPanel";
+import { CTO_COLOR, CTO_LABEL, STATE_COLOR, STATE_LABEL } from "../mapStates";
 
 const STATES: CustomerState[] = ["offline", "low", "trend", "online", "unknown"];
 
@@ -12,6 +13,11 @@ export function MapPage() {
   const navigate = useNavigate();
   const [visible, setVisible] = useState<Set<CustomerState>>(new Set(STATES));
   const [focus, setFocus] = useState<FocusTarget | null>(null);
+  const [showCtos, setShowCtos] = useState(true);
+  // viabilidade: modo ligado, ponto escolhido (clique ou endereço) e CTOs em destaque
+  const [viab, setViab] = useState(false);
+  const [pick, setPick] = useState<PickPoint | null>(null);
+  const [highlight, setHighlight] = useState<Set<string>>(() => new Set());
   const { data, isPending, error } = useQuery({ queryKey: ["map"], queryFn: () => api<MapData>("/map"), refetchInterval: 20_000 });
 
   const counts = useMemo(() => {
@@ -39,6 +45,10 @@ export function MapPage() {
       return n;
     });
   const go = (c: Customer) => c.lat !== null && c.lon !== null && setFocus({ lat: c.lat, lon: c.lon, key: Date.now() });
+  const ctos = data?.ctos ?? [];
+  const ctoCounts = { ok: 0, partial: 0, down: 0, empty: 0 };
+  for (const t of ctos) ctoCounts[t.state] += 1;
+  const freePorts = ctos.reduce((n, t) => n + t.free, 0);
 
   if (isPending) return <Loading rows={6} />;
   if (error || !data)
@@ -55,15 +65,35 @@ export function MapPage() {
           <p className="text-sm text-slate-500">Monitoramento</p>
           <h1 className="text-2xl font-bold tracking-tight">Mapa da rede</h1>
           <p className="text-sm text-slate-500">
-            {data.customers.length} clientes no mapa · {data.olts.length} OLTs · atualiza sozinho
+            {data.customers.length} clientes no mapa · {data.olts.length} OLTs
+            {ctos.length > 0 && ` · ${ctos.length} CTOs (${freePorts} portas livres)`} · atualiza sozinho
           </p>
         </div>
-        <Link to="/clientes" className="text-sm font-medium text-brand-600 hover:underline">
-          Clientes e importação →
-        </Link>
+        <div className="flex flex-wrap items-center gap-4">
+          <button
+            type="button"
+            aria-pressed={viab}
+            onClick={() => {
+              setViab((v) => !v);
+              setPick(null);
+              setHighlight(new Set());
+            }}
+            className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${
+              viab ? "border-brand-600 bg-brand-600 text-white" : "border-brand-500/40 bg-brand-50 text-brand-700 hover:bg-brand-100"
+            }`}
+          >
+            {viab ? "Sair da viabilidade" : "Consultar viabilidade"}
+          </button>
+          <Link to="/ctos" className="text-sm font-medium text-brand-600 hover:underline">
+            CTOs →
+          </Link>
+          <Link to="/clientes" className="text-sm font-medium text-brand-600 hover:underline">
+            Clientes e importação →
+          </Link>
+        </div>
       </div>
 
-      {data.customers.length === 0 ? (
+      {data.customers.length === 0 && ctos.length === 0 ? (
         <Card>
           <p className="px-4 py-10 text-center text-sm text-slate-500">
             Nenhum cliente com localização. Importe a base de clientes (CSV com latitude e longitude) em{" "}
@@ -75,9 +105,30 @@ export function MapPage() {
         </Card>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-          <NetworkMap data={data} visible={visible} focus={focus} onNavigate={navigate} className="h-[calc(100vh-260px)] min-h-[440px]" />
+          <NetworkMap
+            data={data}
+            visible={visible}
+            focus={focus}
+            onNavigate={navigate}
+            className="h-[calc(100vh-260px)] min-h-[440px]"
+            showCtos={showCtos || viab}
+            highlight={highlight}
+            pick={viab ? pick : null}
+            onPick={viab ? (lat, lon) => setPick((p) => ({ lat, lon, radius_m: p?.radius_m ?? 300 })) : undefined}
+          />
 
           <div className="space-y-4">
+            {viab && (
+              <ViabilityPanel
+                pick={pick}
+                onPick={(p) => {
+                  setPick(p);
+                  setFocus({ lat: p.lat, lon: p.lon, key: Date.now() });
+                }}
+                onHighlight={setHighlight}
+                onFocus={(lat, lon) => setFocus({ lat, lon, key: Date.now() })}
+              />
+            )}
             <Card title="Legenda">
               <ul className="space-y-1 p-3 text-sm">
                 {STATES.map((s) => (
@@ -93,6 +144,27 @@ export function MapPage() {
                 <li className="flex items-center gap-2 px-1 pt-1 text-slate-500">
                   <span className="ml-5 size-3 rounded-sm bg-brand-600" aria-hidden /> OLT
                 </li>
+                {ctos.length > 0 && (
+                  <li className="border-t border-slate-100 pt-1">
+                    <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-slate-50">
+                      <input type="checkbox" checked={showCtos} onChange={() => setShowCtos((v) => !v)} />
+                      <span className="size-2.5 rotate-45 rounded-[2px] bg-slate-500" aria-hidden />
+                      <span className="flex-1">CTOs</span>
+                      <span className="tabular-nums text-slate-500">{ctos.length}</span>
+                    </label>
+                    <ul className="ml-6 space-y-0.5 text-xs text-slate-500">
+                      {(Object.keys(CTO_LABEL) as (keyof typeof CTO_LABEL)[])
+                        .filter((s) => ctoCounts[s] > 0)
+                        .map((s) => (
+                          <li key={s} className="flex items-center gap-2">
+                            <span className="size-2 rotate-45 rounded-[1px]" style={{ background: CTO_COLOR[s] }} aria-hidden />
+                            <span className="flex-1">{CTO_LABEL[s]}</span>
+                            <span className="tabular-nums">{ctoCounts[s]}</span>
+                          </li>
+                        ))}
+                    </ul>
+                  </li>
+                )}
               </ul>
             </Card>
 

@@ -450,6 +450,9 @@ export interface Customer {
   rx_dbm: number | null;
   state: CustomerState;
   ticket_id: string | null;
+  cto_id?: string | null;
+  cto_name?: string | null;
+  cto_port?: number | null;
 }
 
 export interface ImportResult {
@@ -474,6 +477,73 @@ export interface MapOlt {
 export interface MapData {
   olts: MapOlt[];
   customers: Customer[];
+  ctos?: Cto[];
+}
+
+// ------------------------------------------------------------------ CTOs e viabilidade
+
+export type CtoState = "ok" | "partial" | "down" | "empty";
+
+export interface Cto {
+  id: string;
+  name: string;
+  olt_id: string | null;
+  olt_name: string | null;
+  pon: string | null;
+  pon_id: string | null;
+  splitter: string | null;
+  ports: number;
+  used: number;
+  free: number;
+  online: number;
+  offline: number;
+  state: CtoState;
+  lat: number;
+  lon: number;
+  address: string | null;
+  notes: string | null;
+  ticket_id: string | null;
+}
+
+export interface CtoPort {
+  port: number;
+  customer_id: string | null;
+  customer_name: string | null;
+  serial: string | null;
+  onu_id: string | null;
+  state: CustomerState | null;
+}
+
+export interface CtoDetail extends Cto {
+  port_map: CtoPort[];
+  without_port: CtoPort[];
+}
+
+export interface CtoNear extends Cto {
+  distance_m: number;
+  in_range: boolean;
+}
+
+export interface Viability {
+  lat: number;
+  lon: number;
+  radius_m: number;
+  viable: boolean;
+  best: CtoNear | null;
+  nearby: CtoNear[];
+}
+
+export interface GeoResult {
+  label: string;
+  lat: number;
+  lon: number;
+}
+
+export interface CtoImportResult {
+  created: number;
+  updated: number;
+  unmatched_olts: number;
+  errors: { line: number; error: string }[];
 }
 
 export interface AtRiskOnu {
@@ -526,7 +596,7 @@ export interface EscalationRule {
 
 // ------------------------------------------------------------------ auditoria
 
-export type AuditCategory = "auth" | "user" | "olt" | "channel" | "escalation" | "maintenance" | "customer" | "status_page" | "acs";
+export type AuditCategory = "auth" | "user" | "olt" | "channel" | "escalation" | "maintenance" | "customer" | "cto" | "status_page" | "acs";
 
 export interface AuditEntry {
   id: string;

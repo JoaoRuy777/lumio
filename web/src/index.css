@@ -123,6 +123,49 @@ body {
   border-radius: 4px;
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
 }
+.lumio-cto {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transform: translate(-7px, -7px);
+}
+.lumio-cto span {
+  display: block;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  transform: rotate(45deg);
+  border: 2px solid #fff;
+  border-radius: 2px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+}
+.lumio-cto b {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-slate-700);
+  background: var(--color-surface);
+  padding: 0 4px;
+  border-radius: 3px;
+  opacity: 0.9;
+}
+.lumio-cto-hl span {
+  outline: 3px solid var(--color-brand-500);
+  outline-offset: 2px;
+}
+.lumio-pick {
+  display: block;
+  width: 16px;
+  height: 16px;
+  transform: translate(-8px, -8px);
+  border-radius: 9999px;
+  background: var(--color-brand-600);
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 2px var(--color-brand-600);
+}
+.lumio-picking {
+  cursor: crosshair !important;
+}
 .lumio-pulse {
   position: relative;
   display: block;

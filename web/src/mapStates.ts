@@ -1,4 +1,4 @@
-import type { CustomerState } from "./api";
+import type { CtoState, CustomerState } from "./api";
 
 /** Cores e nomes dos estados do cliente (mapa, legenda e tabelas). */
 export const STATE_COLOR: Record<CustomerState, string> = {
@@ -15,4 +15,19 @@ export const STATE_LABEL: Record<CustomerState, string> = {
   low: "Sinal baixo",
   offline: "Sem serviço",
   unknown: "Sem dados da ONU",
+};
+
+/** Estado da CTO pelo serviço dos clientes ligados nela. */
+export const CTO_COLOR: Record<CtoState, string> = {
+  ok: "#16a34a",
+  partial: "#ea580c",
+  down: "#dc2626",
+  empty: "#64748b",
+};
+
+export const CTO_LABEL: Record<CtoState, string> = {
+  ok: "Com serviço",
+  partial: "Parte sem serviço",
+  down: "Sem serviço",
+  empty: "Sem clientes",
 };
