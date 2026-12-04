@@ -19,6 +19,10 @@ class ScenarioRequest(BaseModel):
     olt: str | None = None
     pon: str | None = Field(None, examples=["0/1/0"])
     onu: int | None = None
+    onus: list[int] | None = Field(None, description="flap: as ONUs que vão piscar")
+    cycles: int | None = Field(None, description="flap: quantas vezes cada ONU cai")
+    down_min: float | None = Field(None, description="flap: minutos fora em cada queda")
+    up_min: float | None = Field(None, description="flap: minutos no ar entre as quedas")
     cause: str | None = None
     rate_db_per_min: float | None = None
     target_dbm: float | None = None

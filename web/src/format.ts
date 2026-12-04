@@ -4,6 +4,8 @@ export const RX_LIMIT_DBM = -27; // mesmo limite do worker
 
 export const kindLabel: Record<AlarmKind, string> = {
   pon_fiber_cut: "Rompimento de fibra",
+  pon_unstable: "PON instável",
+  onu_flapping: "ONU instável",
   onu_offline: "ONU offline",
   onu_rx_low: "Sinal baixo",
   olt_unreachable: "OLT inacessível",
@@ -86,4 +88,26 @@ export function humanMinutes(minutes: number | null | undefined): string {
   if (s < 60) return `${s} s`;
   const m = Math.floor(s / 60);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+}
+
+/** Causa da queda informada pela OLT (hwGponDeviceOntControlLastDownCause na Huawei). */
+const DROP_CAUSE: Record<string, string> = {
+  los: "Perda de sinal (LOS)",
+  losi: "ONU sem sinal (LOSi)",
+  lofi: "Perda de quadro (LOFi)",
+  loami: "Falha de gerência (LOAMi)",
+  loai: "Falha de reconhecimento (LOAi)",
+  loki: "Falha de chave (LOKi)",
+  sfi: "Sinal degradado (SFi)",
+  dying_gasp: "Falta de energia (dying gasp)",
+  reset: "Reinício",
+  reregister: "Registrou de novo",
+  optical_off: "Óptica desligada",
+  rogue: "ONU interferindo (rogue)",
+  desconhecida: "Sem causa informada",
+};
+
+export function dropCause(c: string | null | undefined): string {
+  if (!c) return DROP_CAUSE.desconhecida;
+  return DROP_CAUSE[c] ?? (c.startsWith("codigo_") ? `Código ${c.slice(7)} da OLT` : c);
 }

@@ -17,6 +17,7 @@ import { AccountPage } from "./pages/AccountPage";
 import { AlarmPage } from "./pages/AlarmPage";
 import { AuthPage } from "./pages/AuthPage";
 import { OltPage } from "./pages/OltPage";
+import { PonPage } from "./pages/PonPage";
 import { OltsPage } from "./pages/OltsPage";
 // a tela da ONU traz o Recharts (o maior pedaço do painel): carrega só quando abrir
 const OnuPage = lazy(() => import("./pages/OnuPage").then((m) => ({ default: m.OnuPage })));
@@ -83,6 +84,7 @@ export function AppRoutes({ onLogout }: { onLogout: () => void }) {
         <Route index element={<OverviewPage />} />
         <Route path="olts" element={<MeGate>{(me) => <OltsPage me={me} />}</MeGate>} />
         <Route path="olts/:id" element={<OltPage />} />
+        <Route path="pons/:id" element={<PonPage />} />
         <Route path="onus" element={<OnusPage />} />
         <Route
           path="mapa"

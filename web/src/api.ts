@@ -170,7 +170,14 @@ export async function api<T>(path: string, options: { method?: string; body?: un
 
 export type Severity = "critical" | "major" | "minor" | "warning";
 export type AlarmStatus = "active" | "acknowledged" | "cleared";
-export type AlarmKind = "pon_fiber_cut" | "onu_offline" | "onu_rx_low" | "olt_unreachable" | "olt_cpu_high";
+export type AlarmKind =
+  | "pon_fiber_cut"
+  | "pon_unstable"
+  | "onu_flapping"
+  | "onu_offline"
+  | "onu_rx_low"
+  | "olt_unreachable"
+  | "olt_cpu_high";
 
 export interface Alarm {
   id: string;
@@ -689,4 +696,53 @@ export interface HeatData {
   hotspots: Hotspot[];
   /** quedas no período / clientes com sinal fraco / CTOs cheias */
   total: number;
+}
+
+// ---------------------------------------------------------------- saúde da PON
+/** down: rompida · unstable: PON instável · attention: ONUs caindo · stable */
+export type PonVerdict = "down" | "unstable" | "attention" | "stable";
+
+export interface PonHealth {
+  pon_id: string;
+  pon: string;
+  olt_id: string;
+  olt_name: string;
+  hours: number;
+  verdict: PonVerdict;
+  diagnosis: string | null;
+  ticket_id: string | null;
+  onus_total: number;
+  onus_online: number;
+  drops: number;
+  onus_with_drops: number;
+  fiber_cuts: number;
+  planned: number;
+  causes: { cause: string; count: number }[];
+  timeline: { at: string; drops: number }[];
+  onus: {
+    onu_id: string;
+    onu_index: number;
+    serial: string | null;
+    customer_name: string | null;
+    online: boolean | null;
+    rx_dbm: number | null;
+    drops: number;
+    last_cause: string | null;
+    last_drop_at: string;
+    flapping: boolean;
+  }[];
+  rx_avg: number | null;
+  rx_weak: number;
+  rx_low: number;
+}
+
+export interface PonHealthItem {
+  pon_id: string;
+  pon: string;
+  olt_id: string;
+  olt_name: string;
+  verdict: PonVerdict;
+  drops: number;
+  onus_with_drops: number;
+  top_cause: string | null;
 }

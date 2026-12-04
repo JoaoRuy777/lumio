@@ -5,7 +5,9 @@ Funções puras, sem banco, para serem fáceis de testar e de citar no TCC.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
+from datetime import timedelta
 from uuid import UUID
 
 # Potência óptica (dBm). Histerese: abre abaixo de -27 e só fecha acima de -26,
@@ -24,8 +26,24 @@ FIBER_CUT_MIN_ONUS = 2
 # O rompimento é encerrado quando ao menos esta fração da PON volta
 FIBER_CUT_CLEAR_RATIO = 0.5
 
+# Instabilidade (quedas que voltam sozinhas). Não contam: reinício pedido na Lumio,
+# manutenção e as quedas de um rompimento (essas já têm o alarme delas).
+# ONU instável: caiu e voltou ONU_FLAP_MIN vezes em ONU_FLAP_WINDOW; encerra depois
+# de ONU_FLAP_QUIET sem cair de novo.
+ONU_FLAP_WINDOW = timedelta(hours=24)
+ONU_FLAP_MIN = 3
+ONU_FLAP_QUIET = timedelta(hours=6)
+# PON instável: em PON_UNSTABLE_WINDOW, pelo menos PON_UNSTABLE_MIN_ONUS ONUs diferentes
+# caíram, somando PON_UNSTABLE_MIN_DROPS quedas; encerra depois de PON_UNSTABLE_QUIET calma.
+PON_UNSTABLE_WINDOW = timedelta(hours=1)
+PON_UNSTABLE_MIN_ONUS = 3
+PON_UNSTABLE_MIN_DROPS = 4
+PON_UNSTABLE_QUIET = timedelta(hours=1)
+
 SEVERITY = {
     "pon_fiber_cut": "critical",
+    "pon_unstable": "major",
+    "onu_flapping": "warning",
     "olt_unreachable": "critical",
     "olt_cpu_high": "major",
     "onu_offline": "minor",
@@ -93,3 +111,36 @@ SEVERITY_RANK = {"critical": 0, "major": 1, "minor": 2, "warning": 3}
 def channel_accepts(channel_min_severity: str, alarm_severity: str) -> bool:
     """Canal com mínimo "major" recebe critical e major."""
     return SEVERITY_RANK[alarm_severity] <= SEVERITY_RANK[channel_min_severity]
+
+
+def is_onu_flapping(drops: int) -> bool:
+    return drops >= ONU_FLAP_MIN
+
+
+def is_pon_unstable(onus: int, drops: int) -> bool:
+    return onus >= PON_UNSTABLE_MIN_ONUS and drops >= PON_UNSTABLE_MIN_DROPS
+
+
+SIGNAL_CAUSES = {"losi", "lofi", "loami", "loai", "loki", "rogue"}
+
+
+def diagnose(causes: list[str | None], onus: int = 1) -> str:
+    """Provável problema, pela causa que a OLT informou para as quedas (para o N2 começar)."""
+    known = [c for c in causes if c]
+    if not known:
+        return "A OLT não informou a causa das quedas: verificar a ONU e o trecho de fibra."
+    top, n = Counter("signal" if c in SIGNAL_CAUSES else c for c in known).most_common(1)[0]
+    if n * 2 < len(known):
+        return "Quedas com causas variadas: analisar ONU a ONU."
+    if top == "dying_gasp":
+        return ("Quedas por falta de energia (dying gasp): a ONU desligou. Verificar energia no cliente"
+                + (" ou na região." if onus > 1 else "; não é a fibra."))
+    if top == "signal":
+        return ("Várias ONUs perdendo sinal de forma intermitente: suspeita de ONU interferindo na PON "
+                "(rogue) ou de splitter/conector com problema." if onus > 1 else
+                "Perda de sinal intermitente da ONU: verificar drop, conector e a própria ONU.")
+    if top == "los":
+        return "Perda de sinal (LOS) intermitente: verificar fibra, conectores e splitter do trecho."
+    if top == "reset":
+        return "A ONU está reiniciando sozinha ou sendo reiniciada no cliente: verificar fonte e a ONU."
+    return "Quedas recorrentes: analisar o histórico da ONU."

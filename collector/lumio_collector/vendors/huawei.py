@@ -20,6 +20,7 @@ XPON = HUAWEI + (6, 128, 1, 1, 2)
 ONT_SN = XPON + (43, 1, 3)
 ONT_RUN_STATUS = XPON + (46, 1, 15)
 ONT_RESET = XPON + (46, 1, 2)           # hwGponDeviceOntControlReset: SET 1 reinicia (precisa de community de escrita)
+ONT_DOWN_CAUSE = XPON + (46, 1, 24)     # hwGponDeviceOntControlLastDownCause
 ONT_TX_POWER = XPON + (51, 1, 3)
 ONT_RX_POWER = XPON + (51, 1, 4)
 ENTITY = HUAWEI + (5, 25, 31, 1, 1, 1, 1)
@@ -27,6 +28,18 @@ CPU_USAGE = ENTITY + (5,)
 TEMPERATURE = ENTITY + (11,)
 
 NO_READING = 2147483647
+
+# hwGponDeviceOntControlLastDownCause -> causa da queda. Conferir os códigos na MIB da
+# versão da OLT; código desconhecido vira "codigo_<n>" (aparece assim no painel).
+DOWN_CAUSES = {
+    1: "los", 2: "losi", 3: "lofi", 4: "sfi", 5: "loai", 6: "loami", 9: "reset", 10: "reregister",
+    13: "dying_gasp", 15: "loki", 30: "optical_off", 31: "reset", 32: "reset", 33: "reset", 37: "rogue",
+}
+
+
+def down_cause(value) -> str | None:
+    code = int(value)
+    return None if code < 0 else DOWN_CAUSES.get(code, f"codigo_{code}")
 PON_IFINDEX_BASE = 4194304000
 
 _LAB = XPON + (500, 0)
@@ -89,11 +102,16 @@ class HuaweiDriver:
     async def onu_status(self, client: SnmpClient, t: Target) -> list[OnuStatus]:
         status = await client.walk(t, ONT_RUN_STATUS)
         serials = await client.walk(t, ONT_SN)
+        # a causa só interessa de quem está offline; numa rede saudável, quase ninguém
+        causes = await client.walk(t, ONT_DOWN_CAUSE) if any(int(v) != 1 for v in status.values()) else {}
         out = []
         for oid, value in status.items():
             ifx, onu = _suffix(oid, ONT_RUN_STATUS)
             sn = serials.get(ONT_SN + (ifx, onu))
-            out.append(OnuStatus(pon_name(ifx), onu, _serial(sn) if sn is not None else "", int(value) == 1))
+            online = int(value) == 1
+            cause = causes.get(ONT_DOWN_CAUSE + (ifx, onu))
+            out.append(OnuStatus(pon_name(ifx), onu, _serial(sn) if sn is not None else "", online,
+                                 None if online or cause is None else down_cause(cause)))
         return out
 
     async def onu_optical(self, client: SnmpClient, t: Target) -> list[OnuOptical]:
@@ -134,4 +152,6 @@ class HuaweiDriver:
                 ev.rx_dbm = _power(value)
             elif oid[: len(CPU_USAGE)] == CPU_USAGE:
                 ev.cpu = float(value)
+            elif oid[: len(ONT_DOWN_CAUSE)] == ONT_DOWN_CAUSE:
+                ev.cause = down_cause(value)
         return ev

@@ -38,9 +38,17 @@ class Onu:
     rx: float
     tx: float = TX_NOMINAL
     online: bool = True
-    down_cause: str | None = None       # "los", "dying-gasp"
+    down_cause: str | None = None       # "los", "losi", "dying_gasp", "reset"... (enquanto offline)
+    last_down_cause: str | None = None  # a última causa de queda (a OLT guarda mesmo depois de voltar)
     degrade_rate: float = 0.0           # dB por minuto, > 0 quando degradando
     degrade_target: float = 0.0
+    # "piscando" (cenário flap): cai e volta sozinha flap_left vezes
+    flap_left: int = 0
+    flap_active: bool = False
+    flap_timer: float = 0.0             # minutos até a próxima mudança
+    flap_cause: str = "losi"
+    flap_down_min: float = 0.5
+    flap_up_min: float = 1.0
 
     def tick(self, rng: random.Random, minutes: float) -> None:
         if not self.online:
@@ -99,7 +107,7 @@ class Olt:
                 onu.tick(rng, minutes)
 
 
-SCENARIOS = ("onu_down", "onu_up", "degrade", "fiber_cut", "olt_down", "overload", "reset")
+SCENARIOS = ("onu_down", "onu_up", "degrade", "fiber_cut", "olt_down", "overload", "flap", "reset")
 
 
 class Network:
@@ -160,6 +168,8 @@ class Network:
             olt.tick(self.rng, minutes)
             for pon in olt.pons.values():
                 for onu in pon.onus.values():
+                    if onu.flap_active:
+                        events += self._flap_step(olt.name, pon.name, onu, minutes)
                     key = (olt.name, pon.name, onu.onu_id)
                     low = onu.online and onu.rx < self.thresholds["rx_low"]
                     if low and key not in self._degraded:
@@ -184,7 +194,7 @@ class Network:
         o = self.olt(olt).onu(pon, onu)
         if not o.online:
             return []
-        o.online, o.down_cause = False, cause
+        o.online, o.down_cause, o.last_down_cause = False, cause, cause
         return [Event("onu_offline", olt, pon, onu, {"cause": cause})]
 
     def onu_up(self, olt: str, pon: str, onu: int) -> list[Event]:
@@ -206,6 +216,33 @@ class Network:
             events += self.onu_down(olt, pon, onu, cause="los")
         return events
 
+    def flap(self, olt: str, pon: str, onus: list[int] | int, cause: str = "losi", cycles: int = 3,
+             down_min: float = 0.5, up_min: float = 1.0, stagger_min: float = 0.25) -> list[Event]:
+        """ONUs "piscando": cada uma cai (com a causa) e volta sozinha, cycles vezes, uma
+        depois da outra (stagger_min). É o padrão de PON instável (ONU interferindo, conector ruim)."""
+        p = self.olt(olt).pon(pon)
+        ids = [onus] if isinstance(onus, int) else onus
+        for k, i in enumerate(ids):
+            o = self.olt(olt).onu(pon, i)       # ONU inexistente: LookupError
+            o.flap_active, o.flap_left, o.flap_cause = True, cycles, cause
+            o.flap_down_min, o.flap_up_min, o.flap_timer = down_min, up_min, k * stagger_min
+        events: list[Event] = []
+        for i in ids:                       # quem não tem espera cai já
+            events += self._flap_step(olt, pon, p.onus[i], 0.0)
+        return events
+
+    def _flap_step(self, olt: str, pon: str, onu: Onu, minutes: float) -> list[Event]:
+        onu.flap_timer -= minutes
+        if onu.flap_timer > 0:
+            return []
+        if onu.online:
+            onu.flap_left -= 1
+            onu.flap_timer = onu.flap_down_min
+            return self.onu_down(olt, pon, onu.onu_id, cause=onu.flap_cause)
+        onu.flap_active = onu.flap_left > 0
+        onu.flap_timer = onu.flap_up_min
+        return self.onu_up(olt, pon, onu.onu_id)
+
     def olt_down(self, olt: str) -> list[Event]:
         # OLT fora do ar não manda trap: a Lumio tem que perceber pela falta de resposta.
         self.olt(olt).reachable = False
@@ -224,6 +261,7 @@ class Network:
             o.cpu_target = 20.0
             for pon in o.pons.values():
                 for onu in pon.onus.values():
+                    onu.flap_active, onu.flap_left = False, 0
                     if onu.degrade_rate:
                         onu.degrade_rate = 0.0
                         onu.base_rx = round(self.rng.uniform(RX_BASE_MIN, RX_BASE_MAX), 2)

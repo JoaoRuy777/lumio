@@ -32,6 +32,7 @@ XPON = HUAWEI + (6, 128, 1, 1, 2)
 ONT_SN = XPON + (43, 1, 3)              # hwGponDeviceOntSn
 ONT_RUN_STATUS = XPON + (46, 1, 15)     # hwGponDeviceOntControlRunStatus: 1 online, 2 offline
 ONT_RESET = XPON + (46, 1, 2)           # hwGponDeviceOntControlReset: SET 1 reinicia a ONU
+ONT_DOWN_CAUSE = XPON + (46, 1, 24)     # hwGponDeviceOntControlLastDownCause: por que a ONU caiu da última vez
 ONT_TX_POWER = XPON + (51, 1, 3)        # hwGponOntOpticalDdmTxPower (0,01 dBm)
 ONT_RX_POWER = XPON + (51, 1, 4)        # hwGponOntOpticalDdmRxPower (0,01 dBm)
 
@@ -42,6 +43,9 @@ MAIN_BOARD = 1                          # entPhysicalIndex da controladora simul
 
 # Valor que a Huawei devolve quando não há leitura óptica (ONU offline)
 NO_READING = 2147483647
+
+# Códigos de hwGponDeviceOntControlLastDownCause (-1: a ONU nunca caiu / sem informação)
+DOWN_CAUSE_CODE = {"los": 1, "losi": 2, "lofi": 3, "reset": 9, "dying_gasp": 13, "dying-gasp": 13, "rogue": 37}
 
 SNMP_TRAP_OID = (1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0)
 _LAB = XPON + (500, 0)
@@ -100,6 +104,7 @@ def build_table(olt: Olt) -> dict[tuple[int, ...], object]:
             idx = (ifx, onu.onu_id)
             t[ONT_SN + idx] = _serial(onu)
             t[ONT_RUN_STATUS + idx] = v2c.Integer(1 if onu.online else 2)
+            t[ONT_DOWN_CAUSE + idx] = v2c.Integer(DOWN_CAUSE_CODE.get(onu.last_down_cause or "", -1))
             t[ONT_TX_POWER + idx] = _power(onu.tx, onu)
             t[ONT_RX_POWER + idx] = _power(onu.rx, onu)
     return t
@@ -124,6 +129,8 @@ def trap_varbinds(olt: Olt, event: Event) -> list[tuple[tuple[int, ...], object]
     ]
     if event.kind == "onu_rx_low":
         binds.append((ONT_RX_POWER + idx, _power(onu.rx, onu)))
+    if event.kind == "onu_offline":
+        binds.append((ONT_DOWN_CAUSE + idx, v2c.Integer(DOWN_CAUSE_CODE.get(onu.last_down_cause or "", -1))))
     return binds
 
 

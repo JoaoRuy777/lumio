@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import UUID
@@ -294,6 +295,39 @@ class Processor:
                 "SELECT count(*), count(*) FILTER (WHERE online) FROM onus WHERE pon_id = $1", pon_id)
             if rules.fiber_cut_recovered(total, online):
                 await self.clear_alarm(ctx, fiber)
+            return                          # PON rompida: a volta das ONUs não é instabilidade
+        await self._check_instability(ctx, pon_id, onu_id)
+
+    # Quedas "de verdade": sem reinício pedido, sem manutenção e fora de rompimento
+    _DROPS = ("FROM alarms WHERE tenant_id = $1 AND kind = 'onu_offline' AND parent_id IS NULL "
+              "AND command_id IS NULL AND maintenance_id IS NULL AND first_seen_at >= $3 ")
+
+    async def _check_instability(self, ctx: Ctx, pon_id: UUID, onu_id: UUID) -> None:
+        """A ONU voltou: se ela (ou a PON) está caindo e voltando demais, abre o alerta."""
+        drops, causes = await ctx.conn.fetchrow(
+            "SELECT count(*), array_agg(details->>'cause') " + self._DROPS + "AND onu_id = $2",
+            ctx.tenant_id, onu_id, ctx.ts - rules.ONU_FLAP_WINDOW)
+        if rules.is_onu_flapping(drops):
+            await self.open_alarm(ctx, AlarmRef("onu_flapping", onu_id), pon_id=pon_id, onu_id=onu_id, details={
+                "drops_24h": drops, "causes": dict(Counter(c or "desconhecida" for c in causes)),
+                "diagnosis": rules.diagnose(causes)})
+        onus, drops, causes = await ctx.conn.fetchrow(
+            "SELECT count(DISTINCT onu_id), count(*), array_agg(details->>'cause') " + self._DROPS + "AND pon_id = $2",
+            ctx.tenant_id, pon_id, ctx.ts - rules.PON_UNSTABLE_WINDOW)
+        if rules.is_pon_unstable(onus, drops):
+            await self.open_alarm(ctx, AlarmRef("pon_unstable", pon_id), pon_id=pon_id, details={
+                "onus": onus, "drops_1h": drops, "causes": dict(Counter(c or "desconhecida" for c in causes)),
+                "diagnosis": rules.diagnose(causes, onus)})
+
+    async def _clear_quiet(self, ctx: Ctx) -> None:
+        """Encerra "ONU instável" e "PON instável" que ficaram calmos (sem queda nova) tempo suficiente."""
+        rows = await ctx.conn.fetch(
+            "SELECT kind, coalesce(onu_id, pon_id) AS obj FROM alarms WHERE tenant_id = $1 AND olt_id = $2 "
+            "AND status <> 'cleared' AND ((kind = 'onu_flapping' AND last_seen_at < $3) "
+            "OR (kind = 'pon_unstable' AND last_seen_at < $4))",
+            ctx.tenant_id, ctx.olt_id, ctx.ts - rules.ONU_FLAP_QUIET, ctx.ts - rules.PON_UNSTABLE_QUIET)
+        for r in rows:
+            await self.clear_alarm(ctx, AlarmRef(r["kind"], r["obj"]))
 
     async def _set_onu_online(self, ctx: Ctx, onu_id: UUID, online: bool) -> bool | None:
         """Atualiza o estado e devolve o anterior (None = ainda não conhecido)."""
@@ -331,7 +365,7 @@ class Processor:
             ids.append(onu_id)
             onlines.append(o["online"])
             serials.append(o.get("serial"))
-            pons[onu_id] = (pon_id, o.get("serial"))
+            pons[onu_id] = (pon_id, o.get("serial"), o.get("cause"))
         changed = await ctx.conn.fetch(
             """
             WITH new AS (SELECT * FROM unnest($1::uuid[], $2::bool[], $3::text[]) AS t(id, online, serial)),
@@ -347,12 +381,13 @@ class Processor:
         )
         order = {onu_id: i for i, onu_id in enumerate(ids)}          # mantém a ordem da OLT (PON, ONU)
         for row in sorted(changed, key=lambda x: order[x["id"]]):
-            pon_id, serial = pons[row["id"]]
+            pon_id, serial, cause = pons[row["id"]]
             if row["prev"] is not False and not row["online"]:
                 # caiu sem trap (ou é a primeira leitura e já estava offline)
-                await self._onu_went_offline(ctx, pon_id, row["id"], {"serial": serial})
+                await self._onu_went_offline(ctx, pon_id, row["id"], {"serial": serial, "cause": cause})
             elif row["prev"] is False and row["online"]:
                 await self._onu_came_online(ctx, pon_id, row["id"])
+        await self._clear_quiet(ctx)
 
     async def _on_onu_optical(self, ctx: Ctx, r: dict) -> None:
         # Sprint 6: leituras, potência atual e encerramento de "sinal baixo" em
@@ -431,7 +466,7 @@ class Processor:
                                        onu_id, r["serial"])
             if kind == "onu_offline":
                 await self._set_onu_online(ctx, onu_id, False)
-                await self._onu_went_offline(ctx, pon_id, onu_id, {"serial": r.get("serial")})
+                await self._onu_went_offline(ctx, pon_id, onu_id, {"serial": r.get("serial"), "cause": r.get("cause")})
             elif kind == "onu_online":
                 await self._set_onu_online(ctx, onu_id, True)
                 await self._onu_came_online(ctx, pon_id, onu_id)

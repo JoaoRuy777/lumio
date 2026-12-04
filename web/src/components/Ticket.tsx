@@ -5,7 +5,7 @@ import { api, ApiError, type Alarm, type AppUser, type Cause, type Me, type Time
 import { Children } from "./AlarmTable";
 import { Icon } from "./icons";
 import { AlarmStatusBadge, Button, Card, Field, inputClass, Loading, SeverityBadge } from "./ui";
-import { causeLabel, dateTime, dbm, kindLabel, location, stopwatch } from "../format";
+import { causeLabel, dateTime, dbm, dropCause, kindLabel, location, stopwatch } from "../format";
 import { useToast } from "../toast";
 import { useNow } from "../useNow";
 
@@ -180,6 +180,8 @@ export function Ticket({ id, me, layout = "page", onClose }: { id: string; me: M
   const others = (users.data?.items ?? []).filter((u) => u.id !== a.assigned_to_id);
   const rx = a.details.rx_dbm;
   const cpu = a.details.cpu;
+  const cause = typeof a.details.cause === "string" ? a.details.cause : null;
+  const diagnosis = typeof a.details.diagnosis === "string" ? a.details.diagnosis : null;
 
   function addNote(e: FormEvent) {
     e.preventDefault();
@@ -228,6 +230,7 @@ export function Ticket({ id, me, layout = "page", onClose }: { id: string; me: M
             {kindLabel[a.kind]}
             {typeof rx === "number" && <span className="text-slate-500"> · {dbm(rx)}</span>}
             {typeof cpu === "number" && <span className="text-slate-500"> · CPU {cpu}%</span>}
+            {cause && <span className="text-slate-500"> · {dropCause(cause)}</span>}
           </Title>
         </div>
         <p className="mt-1 text-sm text-slate-500">
@@ -256,6 +259,27 @@ export function Ticket({ id, me, layout = "page", onClose }: { id: string; me: M
           {!isChild && <WorkBadge alarm={a} />}
         </div>
       </div>
+
+      {diagnosis && (
+        <div className="rounded-md bg-orange-50 px-4 py-3 text-sm text-orange-900" role="note">
+          <p>
+            <b>Provável causa:</b> {diagnosis}
+          </p>
+          <p className="mt-1 text-orange-800">
+            {typeof a.details.drops_24h === "number" && <>{a.details.drops_24h} quedas nas últimas 24 h · </>}
+            {typeof a.details.drops_1h === "number" && (
+              <>
+                {a.details.drops_1h} quedas na última hora em {String(a.details.onus)} ONUs ·{" "}
+              </>
+            )}
+            {a.pon_id && (
+              <Link to={`/pons/${a.pon_id}`} className="font-medium underline">
+                ver a saúde da PON
+              </Link>
+            )}
+          </p>
+        </div>
+      )}
 
       {a.maintenance_id && (
         <p className="rounded-md bg-sky-50 px-4 py-3 text-sm text-sky-800">

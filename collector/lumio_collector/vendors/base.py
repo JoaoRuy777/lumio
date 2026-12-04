@@ -18,6 +18,7 @@ class OnuStatus:
     onu: int
     serial: str
     online: bool
+    cause: str | None = None    # offline: por que caiu (los, losi, dying_gasp, reset, ...)
 
 
 @dataclass
@@ -53,6 +54,7 @@ class TrapEvent:
     serial: str | None = None
     rx_dbm: float | None = None
     cpu: float | None = None
+    cause: str | None = None     # onu_offline: por que caiu
 
 
 class Driver(Protocol):

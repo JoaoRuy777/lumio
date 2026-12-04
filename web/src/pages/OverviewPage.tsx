@@ -1,12 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useMemo, type ReactNode } from "react";
 import { Link } from "react-router";
-import { api, query, type AtRiskOnu, type AttendanceReport, type HourPoint, type OltList, type Overview, type Severity } from "../api";
+import {
+  api,
+  query,
+  type AtRiskOnu,
+  type AttendanceReport,
+  type HourPoint,
+  type OltList,
+  type Overview,
+  type PonHealthItem,
+  type Severity,
+} from "../api";
 import { AlarmTable } from "../components/AlarmTable";
 import { AlarmsPerHour, Sparkline } from "../components/charts";
 import { MaintenanceBanner } from "../components/MaintenanceBanner";
 import { Card, SeverityIcon, StatusBadge } from "../components/ui";
-import { dbm, humanMinutes, RX_LIMIT_DBM, severityLabel } from "../format";
+import { dbm, dropCause, humanMinutes, RX_LIMIT_DBM, severityLabel } from "../format";
+import { VerdictBadge } from "../components/PonVerdict";
 
 // o mini-mapa traz o Leaflet: carrega à parte, depois dos números
 const MiniMap = lazy(() => import("../components/MiniMap").then((m) => ({ default: m.MiniMap })));
@@ -59,6 +70,7 @@ export function OverviewPage() {
   const ov = useQuery({ queryKey: ["overview"], queryFn: () => api<Overview>("/overview"), refetchInterval: POLL_MS });
   const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<OltList>("/olts"), refetchInterval: POLL_MS });
   const risk = useQuery({ queryKey: ["at-risk"], queryFn: () => api<AtRiskOnu[]>("/onus-at-risk"), refetchInterval: 60_000 });
+  const ponHealth = useQuery({ queryKey: ["pon-health"], queryFn: () => api<PonHealthItem[]>("/pon-health?limit=6"), refetchInterval: 60_000 });
   const history = useQuery({
     queryKey: ["overview", "history"],
     queryFn: () => api<{ hours: HourPoint[] }>("/overview/history"),
@@ -259,6 +271,25 @@ export function OverviewPage() {
           </ul>
         </Card>
       </div>
+
+      {!!ponHealth.data?.length && (
+        <Card title="Saúde das PONs: quedas nas últimas 24 h">
+          <ul className="divide-y divide-slate-100 text-sm">
+            {ponHealth.data.map((p) => (
+              <li key={p.pon_id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+                <Link to={`/pons/${p.pon_id}`} className="flex items-center gap-2 hover:underline">
+                  <VerdictBadge verdict={p.verdict} />
+                  {p.olt_name} · PON {p.pon}
+                </Link>
+                <span className="text-slate-600 tabular-nums">
+                  {p.drops} {p.drops === 1 ? "queda" : "quedas"} em {p.onus_with_drops} {p.onus_with_drops === 1 ? "ONU" : "ONUs"}
+                  {p.top_cause && <> · mais comum: {dropCause(p.top_cause)}</>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       {!!risk.data?.length && (
         <Card title="Sinal piorando: agir antes de o cliente cair">

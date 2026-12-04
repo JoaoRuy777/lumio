@@ -75,7 +75,11 @@ export function OltPage() {
                 const down = p.onus_total > 0 && p.onus_online === 0;
                 return (
                   <tr key={p.id}>
-                    <td className={`${td} font-medium`}>{p.name}</td>
+                    <td className={`${td} font-medium`}>
+                      <Link to={`/pons/${p.id}`} className="hover:underline">
+                        {p.name}
+                      </Link>
+                    </td>
                     <td className={`${td} text-right tabular-nums ${down ? "font-medium text-red-700" : ""}`}>
                       {p.onus_online} / {p.onus_total}
                     </td>
@@ -88,7 +92,10 @@ export function OltPage() {
                     <td className={`${td} text-right tabular-nums ${p.active_alarms ? "font-medium text-red-700" : "text-slate-400"}`}>
                       {p.active_alarms}
                     </td>
-                    <td className={`${td} text-right`}>
+                    <td className={`${td} space-x-3 text-right whitespace-nowrap`}>
+                      <Link to={`/pons/${p.id}`} className="text-sm text-brand-600 hover:underline">
+                        saúde
+                      </Link>
                       <Link to={`/onus${query({ olt_id: o.id, pon_id: p.id })}`} className="text-sm text-brand-600 hover:underline">
                         ver ONUs
                       </Link>

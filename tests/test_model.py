@@ -47,3 +47,24 @@ def test_reset_volta_tudo_ao_normal():
     o = n.olt("olt-1")
     assert o.reachable
     assert all(u.online for p in o.pons.values() for u in p.onus.values())
+
+
+def test_flap_onus_caem_e_voltam_sozinhas_com_a_causa():
+    net = Network.from_config(small_config([16100, 16101]))
+    olt = next(iter(net.olts))
+    first = net.run("flap", olt=olt, pon="0/1/0", onus=[1, 2], cause="losi", cycles=2,
+                    down_min=0.5, up_min=1.0, stagger_min=0.25)
+    assert [(e.kind, e.onu, e.detail.get("cause")) for e in first] == [("onu_offline", 1, "losi")]
+    kinds = []
+    for _ in range(30):                                   # 30 x 0,25 min = 7,5 min
+        kinds += [(e.kind, e.onu) for e in net.tick(0.25)]
+    assert kinds.count(("onu_offline", 1)) == 1 and kinds.count(("onu_offline", 2)) == 2   # 1 já caiu antes
+    assert kinds.count(("onu_online", 1)) == 2 and kinds.count(("onu_online", 2)) == 2
+    onus = net.olt(olt).pon("0/1/0").onus
+    assert onus[1].online and onus[2].online and not onus[1].flap_active
+    assert onus[1].last_down_cause == "losi"
+
+    # normalizar interrompe quem ainda está piscando
+    net.run("flap", olt=olt, pon="0/1/0", onus=[3], cycles=5)
+    net.run("reset")
+    assert all(not e.kind == "onu_offline" for _ in range(20) for e in net.tick(0.5))

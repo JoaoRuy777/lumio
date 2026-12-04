@@ -27,6 +27,8 @@ BRT = timezone(timedelta(hours=-3))      # horário de Brasília (sem horário d
 
 KIND_LABEL = {
     "pon_fiber_cut": "Rompimento de fibra",
+    "pon_unstable": "PON instável",
+    "onu_flapping": "ONU instável",
     "onu_offline": "ONU offline",
     "onu_rx_low": "Sinal baixo",
     "olt_unreachable": "OLT inacessível",

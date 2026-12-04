@@ -30,6 +30,10 @@ CASES: dict[str, tuple[str, list[dict]]] = {
                      [{"type": "onu_down", "olt": "olt-centro", "pon": "0/1/0", "onu": 3, "cause": "dying_gasp"},
                       {"type": "onu_down", "olt": "olt-centro", "pon": "0/1/2", "onu": 7, "cause": "los"},
                       {"type": "onu_down", "olt": "olt-centro", "pon": "0/1/3", "onu": 12, "cause": "los"}]),
+    "pon-instavel": ("GRAVE: 4 ONUs da olt-centro, PON 0/1/2, caindo e voltando por perda de sinal (LOSi), "
+                     "3 vezes cada, por ~5 min (vira \"PON instável\" e \"ONU instável\", com diagnóstico)",
+                     [{"type": "flap", "olt": "olt-centro", "pon": "0/1/2", "onus": [2, 5, 9, 14], "cause": "losi",
+                       "cycles": 3, "down_min": 0.5, "up_min": 1.0}]),
     "sinal-piorando": ("PREVENÇÃO: sinal de 3 ONUs da olt-zona-norte caindo devagar, sem chegar ao limite "
                        "(aparece em \"Sinal piorando\" depois de ~6 leituras de potência)",
                        [{"type": "degrade", "olt": "olt-zona-norte", "pon": "0/1/1", "onu": onu,

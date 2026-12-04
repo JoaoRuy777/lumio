@@ -134,9 +134,9 @@ class OltAgent(asyncio.DatagramProtocol):
         return None
 
     async def _reboot(self, pon: str, onu: int) -> None:
-        """A ONU desliga (dying gasp), fica fora um tempo e volta, mandando as traps."""
+        """A ONU reinicia (causa "reset" na OLT), fica fora um tempo e volta, mandando as traps."""
         log.info("OLT %s: reiniciando ONU %s #%s", self.olt.name, pon, onu)
-        events = self.network.run("onu_down", olt=self.olt.name, pon=pon, onu=onu, cause="dying_gasp")
+        events = self.network.run("onu_down", olt=self.olt.name, pon=pon, onu=onu, cause="reset")
         if self.traps:
             await self.traps.send(events)
         await asyncio.sleep(self.reboot_seconds)
