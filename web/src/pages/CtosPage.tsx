@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ChangeEvent } from "react";
-import { Link, useSearchParams } from "react-router";
-import { api, ApiError, query, type Cto, type CtoDetail, type CtoImportResult, type CtoPort, type Me } from "../api";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
+import { api, ApiError, query, type Cto, type CtoImportResult, type CtoPort, type Me } from "../api";
 import { Button, Card, EmptyState, inputClass, Loading, td, th } from "../components/ui";
 import { CTO_COLOR, CTO_LABEL, STATE_COLOR, STATE_LABEL } from "../mapStates";
 
@@ -16,7 +16,7 @@ function download(name: string, text: string) {
   URL.revokeObjectURL(url);
 }
 
-function CtoBadge({ cto }: { cto: Cto }) {
+export function CtoBadge({ cto }: { cto: Cto }) {
   return (
     <span className="inline-flex items-center gap-1.5 text-xs font-medium">
       <span className="size-2 rotate-45 rounded-[1px]" style={{ background: CTO_COLOR[cto.state] }} aria-hidden />
@@ -33,7 +33,7 @@ export function Occupancy({ used, ports }: { used: number; ports: number }) {
   return (
     <div className="min-w-28">
       <p className="text-xs tabular-nums">
-        <b>{used}</b>/{ports} · <span className={pct >= 100 ? "text-red-700" : "text-emerald-700"}>{Math.max(ports - used, 0)} livres</span>
+        <b>{used}</b>/{ports} · <span className={pct >= 100 ? "text-red-700" : "text-emerald-700"}>{Math.max(ports - used, 0)} {ports - used === 1 ? "livre" : "livres"}</span>
       </p>
       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200" aria-hidden>
         <div className={`h-full rounded-full ${color}`} style={{ width: `${pct}%` }} />
@@ -115,7 +115,7 @@ function Importer({ onDone }: { onDone: () => void }) {
   );
 }
 
-function PortCell({ p }: { p: CtoPort }) {
+export function PortCell({ p }: { p: CtoPort }) {
   const color = p.state ? STATE_COLOR[p.state] : undefined;
   return (
     <li
@@ -145,117 +145,12 @@ function PortCell({ p }: { p: CtoPort }) {
   );
 }
 
-function CtoPanel({ id, me, onClose, onDeleted }: { id: string; me: Me; onClose: () => void; onDeleted: () => void }) {
-  const { data, isPending, error } = useQuery({
-    queryKey: ["ctos", id],
-    queryFn: () => api<CtoDetail>(`/ctos/${id}`),
-    refetchInterval: 30_000,
-  });
-  const [busy, setBusy] = useState(false);
-
-  async function remove() {
-    if (!data || !confirm(`Remover a CTO ${data.name}? Os clientes dela ficam sem CTO.`)) return;
-    setBusy(true);
-    try {
-      await api(`/ctos/${id}`, { method: "DELETE" });
-      onDeleted();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Card
-      title={data ? `CTO ${data.name}` : "CTO"}
-      actions={
-        <button className="rounded-md p-1 text-slate-500 hover:bg-slate-100" onClick={onClose} aria-label="Fechar">
-          ✕
-        </button>
-      }
-    >
-      {isPending ? (
-        <Loading rows={3} />
-      ) : error || !data ? (
-        <p className="p-4 text-sm text-red-700">CTO não encontrada.</p>
-      ) : (
-        <div className="space-y-4 p-4 text-sm">
-          <div className="flex flex-wrap items-start gap-6">
-            <div>
-              <p className="text-xs text-slate-500">Caminho</p>
-              <p className="font-medium">
-                {data.olt_id ? (
-                  <Link to={`/olts/${data.olt_id}`} className="text-brand-700 hover:underline">
-                    {data.olt_name}
-                  </Link>
-                ) : (
-                  <span className="text-slate-500">OLT não informada</span>
-                )}
-                {data.pon && ` › PON ${data.pon}`} › {data.name}
-                {data.splitter && <span className="text-slate-500"> (splitter {data.splitter})</span>}
-              </p>
-              {data.olt_id && data.pon && !data.pon_id && <p className="text-xs text-amber-700">PON ainda não descoberta na OLT</p>}
-            </div>
-            <div>
-              <p className="text-xs text-slate-500">Estado</p>
-              <CtoBadge cto={data} />
-              {data.ticket_id && (
-                <Link to={`/alarms/${data.ticket_id}`} className="ml-2 text-xs font-medium text-brand-600 hover:underline">
-                  ver chamado
-                </Link>
-              )}
-            </div>
-            <div>
-              <p className="text-xs text-slate-500">Ocupação</p>
-              <Occupancy used={data.used} ports={data.ports} />
-            </div>
-            {(data.address || data.notes) && (
-              <div>
-                <p className="text-xs text-slate-500">Local</p>
-                <p>{[data.address, data.notes].filter(Boolean).join(" · ")}</p>
-              </div>
-            )}
-            <a
-              className="ml-auto text-xs font-medium text-brand-600 hover:underline"
-              href={`https://www.openstreetmap.org/?mlat=${data.lat}&mlon=${data.lon}#map=19/${data.lat}/${data.lon}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              abrir localização ↗
-            </a>
-          </div>
-          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
-            {data.port_map.map((p) => (
-              <PortCell key={p.port} p={p} />
-            ))}
-          </ul>
-          {data.without_port.length > 0 && (
-            <div>
-              <p className="mb-1 text-xs font-medium text-slate-500">Ligados nesta CTO sem porta informada</p>
-              <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
-                {data.without_port.map((p) => (
-                  <PortCell key={p.customer_id} p={p} />
-                ))}
-              </ul>
-            </div>
-          )}
-          {me.role === "admin" && (
-            <div className="flex justify-end">
-              <Button variant="secondary" onClick={remove} disabled={busy}>
-                Remover CTO
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
-    </Card>
-  );
-}
-
 export function CtosPage({ me }: { me: Me }) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
-  const selected = params.get("cto");
+  const legacy = params.get("cto"); // links antigos (/ctos?cto=...) abrem a página da CTO
   const [text, setText] = useState(q);
   const { data, isPending } = useQuery({
     queryKey: ["ctos", "list", q],
@@ -273,6 +168,7 @@ export function CtosPage({ me }: { me: Me }) {
   }
 
   const items = data ?? [];
+  if (legacy) return <Navigate to={`/ctos/${legacy}`} replace />;
   const total = items.reduce((a, t) => ({ ports: a.ports + t.ports, used: a.used + t.used }), { ports: 0, used: 0 });
   const full = items.filter((t) => t.free === 0).length;
   const down = items.filter((t) => t.state === "down").length;
@@ -284,7 +180,7 @@ export function CtosPage({ me }: { me: Me }) {
           <p className="text-sm text-slate-500">Rede</p>
           <h1 className="text-2xl font-bold tracking-tight">CTOs</h1>
           <p className="text-sm text-slate-500">
-            Caixas de terminação: de qual OLT e PON saem, portas livres e quem está ligado em cada porta.
+            Caixas de terminação: de qual OLT e PON saem e as portas livres. Clique numa CTO para ver onde ela fica e o sinal de cada cliente.
           </p>
         </div>
         <Link to="/mapa" className="text-sm font-medium text-brand-600 hover:underline">
@@ -313,19 +209,6 @@ export function CtosPage({ me }: { me: Me }) {
             <dd className={`mt-1 text-lg font-semibold tabular-nums ${down ? "text-red-700" : ""}`}>{down}</dd>
           </div>
         </dl>
-      )}
-
-      {selected && (
-        <CtoPanel
-          id={selected}
-          me={me}
-          onClose={() => update({ cto: null })}
-          onDeleted={() => {
-            update({ cto: null });
-            qc.invalidateQueries({ queryKey: ["ctos"] });
-            qc.invalidateQueries({ queryKey: ["map"] });
-          }}
-        />
       )}
 
       {me.role === "admin" && (
@@ -384,13 +267,13 @@ export function CtosPage({ me }: { me: Me }) {
                 {items.map((t) => (
                   <tr
                     key={t.id}
-                    className={`cursor-pointer hover:bg-slate-50 ${selected === t.id ? "bg-brand-50" : ""}`}
-                    onClick={() => update({ cto: t.id })}
+                    className="cursor-pointer hover:bg-slate-50"
+                    onClick={() => navigate(`/ctos/${t.id}`)}
                   >
                     <td className={td}>
-                      <button className="font-medium text-brand-700 hover:underline" onClick={() => update({ cto: t.id })}>
+                      <Link to={`/ctos/${t.id}`} className="font-medium text-brand-700 hover:underline" onClick={(e) => e.stopPropagation()}>
                         {t.name}
-                      </button>
+                      </Link>
                       {t.address && <p className="text-xs text-slate-500">{t.address}</p>}
                     </td>
                     <td className={td}>

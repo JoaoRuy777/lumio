@@ -44,7 +44,7 @@ function ctoPopup(t: Cto): string {
       ${where ? `<p class="lumio-popup-muted">${esc(where)}</p>` : ""}
       ${t.address ? `<p class="lumio-popup-muted">${esc(t.address)}</p>` : ""}
       <p class="lumio-popup-links">
-        <a href="/ctos?cto=${t.id}" data-link>Ver portas</a>
+        <a href="/ctos/${t.id}" data-link>Ver CTO</a>
         ${t.ticket_id ? `<a href="/alarms/${t.ticket_id}" data-link>Abrir chamado</a>` : ""}
       </p>
     </div>`;

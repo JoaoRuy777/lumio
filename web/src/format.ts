@@ -38,7 +38,8 @@ export function ago(iso: string | null | undefined, now: number = Date.now()): s
   if (s < 60) return "agora";
   if (s < 3600) return `há ${Math.floor(s / 60)} min`;
   if (s < 86400) return `há ${Math.floor(s / 3600)} h`;
-  return `há ${Math.floor(s / 86400)} dias`;
+  const d = Math.floor(s / 86400);
+  return `há ${d} ${d === 1 ? "dia" : "dias"}`;
 }
 
 /** Duração legível: "45 s", "12 min", "3 h 05 min", "2 d 4 h" */

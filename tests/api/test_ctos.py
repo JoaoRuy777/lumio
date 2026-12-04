@@ -46,6 +46,12 @@ async def test_importa_ctos_e_mostra_ocupacao_e_caminho(client, net):
     detail = await get(client, net, f"/ctos/{a1['id']}")
     assert [p["port"] for p in detail["port_map"]] == list(range(1, 9))
     assert [p["customer_name"] for p in detail["port_map"][:6]] == [f"Cliente A{i}" for i in range(5)] + [None]
+    # clientes da CTO com sinal e estado da ONU, por porta
+    assert [(x["port"], x["name"]) for x in detail["clients"]] == [(i + 1, f"Cliente A{i}") for i in range(5)]
+    first = detail["clients"][0]
+    assert first["onu_id"] and first["state"] in ("online", "trend", "low", "offline", "unknown")
+    assert {"rx_dbm", "tx_dbm", "last_seen_at", "last_change_at", "last_cause"} <= set(first)
+    assert first["drops_7d"] == 0
 
     # caminho do cliente: OLT -> PON -> CTO (porta) -> ONU
     [c] = (await get(client, net, "/customers", q="Cliente A6"))["items"]

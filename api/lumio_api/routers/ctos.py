@@ -7,6 +7,7 @@ import csv
 import io
 import logging
 import unicodedata
+from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -56,9 +57,34 @@ class CtoPort(BaseModel):
     state: str | None            # o mesmo estado do cliente (online, offline, low...)
 
 
+class CtoClient(BaseModel):
+    """Cliente ligado na CTO, com o sinal e o estado atuais da ONU."""
+    id: UUID
+    name: str
+    code: str | None
+    phone: str | None
+    address: str | None
+    plan: str | None
+    lat: float | None
+    lon: float | None
+    port: int | None
+    serial: str
+    onu_id: UUID | None
+    onu_index: int | None
+    state: str                   # online, trend, low, offline, unknown
+    rx_dbm: float | None
+    tx_dbm: float | None
+    last_seen_at: datetime | None    # última leitura da ONU
+    last_change_at: datetime | None  # desde quando está online/offline
+    drops_7d: int                    # quedas reais (sem reinício pedido nem manutenção) em 7 dias
+    last_cause: str | None           # causa da última queda, informada pela OLT
+    ticket_id: UUID | None
+
+
 class CtoDetail(CtoOut):
     port_map: list[CtoPort]
     without_port: list[CtoPort]  # clientes da CTO sem porta informada
+    clients: list[CtoClient]     # todos os clientes da CTO, por porta
 
 
 class CtoNear(CtoOut):
@@ -147,11 +173,24 @@ async def list_ctos(
 @router.get("/ctos/{cto_id}", response_model=CtoDetail, summary="Uma CTO, porta a porta")
 async def get_cto(cto_id: UUID, user: User, db: TenantDb) -> CtoDetail:
     from .customers import CUSTOMER_SELECT
+    from .pon_health import REAL_DROPS
     row = await db.fetchrow(CTO_SELECT + " WHERE t.id = $1" + CTO_GROUP, cto_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "CTO não encontrada")
-    clients = await db.fetch(f"SELECT * FROM ({CUSTOMER_SELECT}) x WHERE x.cto_id = $1 ORDER BY x.cto_port, x.name",
-                             cto_id)
+    clients = await db.fetch(
+        f"""
+        SELECT x.*, n.tx_dbm, n.last_seen_at, n.last_change_at,
+               coalesce(d.drops, 0) AS drops_7d, d.last_cause
+        FROM ({CUSTOMER_SELECT}) x
+        LEFT JOIN onus n ON n.id = x.onu_id
+        LEFT JOIN LATERAL (
+            SELECT count(*) AS drops,
+                   (array_agg(a.details->>'cause' ORDER BY a.first_seen_at DESC))[1] AS last_cause
+            FROM alarms a
+            WHERE a.onu_id = x.onu_id AND a.first_seen_at >= now() - interval '7 days' AND {REAL_DROPS}
+        ) d ON true
+        WHERE x.cto_id = $1 ORDER BY x.cto_port NULLS LAST, x.name
+        """, cto_id)
 
     def port(n: int | None, c) -> CtoPort:
         return CtoPort(port=n or 0, customer_id=c and c["id"], customer_name=c and c["name"],
@@ -161,7 +200,9 @@ async def get_cto(cto_id: UUID, user: User, db: TenantDb) -> CtoDetail:
     return to_cto(row, CtoDetail,
                   port_map=[port(n, by_port.get(n)) for n in range(1, row["ports"] + 1)],
                   without_port=[port(c["cto_port"], c) for c in clients
-                                if not c["cto_port"] or c["cto_port"] > row["ports"]])
+                                if not c["cto_port"] or c["cto_port"] > row["ports"]],
+                  clients=[CtoClient(**{**{k: c[k] for k in CtoClient.model_fields if k in c.keys()},
+                                        "port": c["cto_port"]}) for c in clients])
 
 
 @router.delete("/ctos/{cto_id}", status_code=status.HTTP_204_NO_CONTENT,

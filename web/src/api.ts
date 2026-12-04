@@ -581,9 +581,33 @@ export interface CtoPort {
   state: CustomerState | null;
 }
 
+export interface CtoClient {
+  id: string;
+  name: string;
+  code: string | null;
+  phone: string | null;
+  address: string | null;
+  plan: string | null;
+  lat: number | null;
+  lon: number | null;
+  port: number | null;
+  serial: string;
+  onu_id: string | null;
+  onu_index: number | null;
+  state: CustomerState;
+  rx_dbm: number | null;
+  tx_dbm: number | null;
+  last_seen_at: string | null;
+  last_change_at: string | null;
+  drops_7d: number;
+  last_cause: string | null;
+  ticket_id: string | null;
+}
+
 export interface CtoDetail extends Cto {
   port_map: CtoPort[];
   without_port: CtoPort[];
+  clients: CtoClient[];
 }
 
 export interface CtoNear extends Cto {

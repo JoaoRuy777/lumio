@@ -141,6 +141,15 @@ export function MapPage() {
       else n.add(s);
       return n;
     });
+  // vindo da página da CTO ("Ver no mapa da rede"): destaca e aproxima a caixa
+  const ctoParam = params.get("cto");
+  useEffect(() => {
+    const c = ctoParam ? raw?.ctos?.find((x) => x.id === ctoParam) : undefined;
+    if (!c) return;
+    setHighlight(new Set([c.id]));
+    setFocus({ lat: c.lat, lon: c.lon, key: Date.now() });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctoParam, !!raw]);
   const go = (c: Customer) => c.lat !== null && c.lon !== null && setFocus({ lat: c.lat, lon: c.lon, key: Date.now() });
   const ctos = data?.ctos ?? [];
   const ctoCounts = { ok: 0, partial: 0, down: 0, empty: 0 };

@@ -164,7 +164,7 @@ export function OnuPage() {
               {
                 label: "CTO",
                 value: c.cto_name ? `${c.cto_name}${c.cto_port ? ` · porta ${c.cto_port}` : ""}` : null,
-                to: c.cto_id ? `/ctos?cto=${c.cto_id}` : undefined,
+                to: c.cto_id ? `/ctos/${c.cto_id}` : undefined,
                 missing: "não informada",
               },
               { label: "ONU", value: `${o.serial ?? "sem serial"} (#${o.onu_index})` },

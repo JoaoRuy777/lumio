@@ -227,7 +227,7 @@ export function CustomersPage({ me }: { me: Me }) {
                           </p>
                         )}
                         {c.cto_id && (
-                          <Link to={`/ctos?cto=${c.cto_id}`} className="block text-xs text-slate-500 hover:underline">
+                          <Link to={`/ctos/${c.cto_id}`} className="block text-xs text-slate-500 hover:underline">
                             CTO {c.cto_name}
                             {c.cto_port ? ` · porta ${c.cto_port}` : ""}
                           </Link>

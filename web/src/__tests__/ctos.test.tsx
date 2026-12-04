@@ -2,11 +2,22 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { Cto, CtoNear } from "../api";
+import { Route, Routes } from "react-router";
+import type { Cto, CtoClient, CtoNear } from "../api";
+import { CtoPage } from "../pages/CtoPage";
 import { CtosPage } from "../pages/CtosPage";
 import { ViabilityPanel } from "../components/ViabilityPanel";
 import type { PickPoint } from "../components/NetworkMap";
 import { me, mockApi, renderWithQuery } from "./helpers";
+
+// Leaflet precisa de canvas (não há no jsdom): o mapa vira uma marcação simples
+vi.mock("../components/CtoMap", () => ({
+  CtoMap: ({ cto }: { cto: { name: string; clients: unknown[] } }) => (
+    <div role="region" aria-label={`Mapa da CTO ${cto.name}`}>
+      {cto.clients.length} clientes
+    </div>
+  ),
+}));
 
 const cto = (over: Partial<Cto> = {}): Cto => ({
   id: "cto-1",
@@ -31,30 +42,69 @@ const cto = (over: Partial<Cto> = {}): Cto => ({
 });
 
 describe("CTOs", () => {
-  it("lista com ocupação e abre o mapa de portas", async () => {
+  it("lista com ocupação e cada CTO abre a própria página", async () => {
     mockApi({
       "GET /ctos": () => ({ json: [cto(), cto({ id: "cto-2", name: "CTO-SUL-004", used: 8, free: 0, state: "down", offline: 8, ticket_id: "a1" })] }),
-      "GET /ctos/cto-1": () => ({
-        json: {
-          ...cto(),
-          port_map: [
-            { port: 1, customer_id: "c1", customer_name: "Maria Souza", serial: "HWTC1", onu_id: "onu-1", state: "online" },
-            { port: 2, customer_id: null, customer_name: null, serial: null, onu_id: null, state: null },
-          ],
-          without_port: [],
-        },
-      }),
     });
     renderWithQuery(<CtosPage me={me} />, { route: "/ctos" });
     expect(await screen.findByText("CTO-SUL-004")).toBeInTheDocument();
     expect(screen.getByText("Sem serviço")).toBeInTheDocument();
     expect(screen.getByText("2 livres")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "CTO-CEN-001" })).toHaveAttribute("href", "/ctos/cto-1");
+  });
 
-    await userEvent.click(screen.getByRole("button", { name: "CTO-CEN-001" }));
-    const port = (await screen.findByText("Maria Souza")).closest("li")!;
-    expect(within(port).getByRole("link", { name: "HWTC1" })).toHaveAttribute("href", "/onus/onu-1");
-    expect(screen.getByText("livre")).toBeInTheDocument();
+  it("página da CTO: caminho, mapa e clientes com sinal e estado", async () => {
+    const client = (over: Partial<CtoClient>): CtoClient => ({
+      id: "c1", name: "Maria Souza", code: null, phone: "14 99999-0000", address: "Rua A, 10", plan: null,
+      lat: -22.2101, lon: -49.9402, port: 1, serial: "HWTC1", onu_id: "onu-1", onu_index: 1, state: "online",
+      rx_dbm: -19.5, tx_dbm: 2.1, last_seen_at: new Date().toISOString(), last_change_at: new Date().toISOString(),
+      drops_7d: 0, last_cause: null, ticket_id: null, ...over,
+    });
+    mockApi({
+      "GET /ctos/cto-1": () => ({
+        json: {
+          ...cto({ offline: 1, state: "partial" }),
+          port_map: [
+            { port: 1, customer_id: "c1", customer_name: "Maria Souza", serial: "HWTC1", onu_id: "onu-1", state: "online" },
+            { port: 2, customer_id: "c2", customer_name: "João Lima", serial: "HWTC2", onu_id: "onu-2", state: "offline" },
+            { port: 3, customer_id: null, customer_name: null, serial: null, onu_id: null, state: null },
+          ],
+          without_port: [],
+          clients: [
+            client({}),
+            client({ id: "c2", name: "João Lima", port: 2, serial: "HWTC2", onu_id: "onu-2", state: "offline", rx_dbm: null,
+                     drops_7d: 3, last_cause: "dying_gasp", ticket_id: "t9" }),
+            client({ id: "c3", name: "Ana Reis", port: null, serial: "HWTC3", onu_id: "onu-3", state: "low", rx_dbm: -28.4, lat: null, lon: null }),
+          ],
+        },
+      }),
+    });
+    renderWithQuery(
+      <Routes>
+        <Route path="/ctos/:id" element={<CtoPage me={me} />} />
+      </Routes>,
+      { route: "/ctos/cto-1" },
+    );
+    expect(await screen.findByRole("heading", { name: "CTO CTO-CEN-001" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "olt-centro" })).toHaveAttribute("href", "/olts/olt-1");
+    expect(screen.getByRole("link", { name: "PON 0/1/0" })).toHaveAttribute("href", "/pons/pon-1");
+    expect(screen.getByText(/1 cliente sem coordenadas/)).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Mapa da CTO CTO-CEN-001" })).toBeInTheDocument();
+
+    const table = screen.getByRole("table");
+    const maria = within(table).getByText("Maria Souza").closest("tr")!;
+    expect(maria).toHaveTextContent("Online");
+    expect(maria).toHaveTextContent("-19,5 dBm");
+    expect(within(maria).getByRole("link", { name: "HWTC1" })).toHaveAttribute("href", "/onus/onu-1");
+    const joao = within(table).getByText("João Lima").closest("tr")!;
+    expect(joao).toHaveTextContent("Sem serviço");
+    expect(joao).toHaveTextContent("última: Falta de energia (dying gasp)");
+    expect(within(joao).getByRole("link", { name: "ver chamado" })).toHaveAttribute("href", "/alarms/t9");
+
+    await userEvent.click(screen.getByRole("button", { name: "Sem serviço (1)" }));
+    expect(within(screen.getByRole("table")).queryByText("Maria Souza")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Sinal baixo ou piorando (1)" }));
+    expect(within(screen.getByRole("table")).getByText("Ana Reis")).toBeInTheDocument();
   });
 
   it("viabilidade: mostra a CTO com porta livre e as próximas", async () => {

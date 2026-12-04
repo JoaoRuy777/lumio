@@ -46,7 +46,7 @@ describe("mapa de calor", () => {
     expect(screen.getByLabelText("Mapa da rede")).toHaveTextContent("calor: 2 pontos");
     const first = screen.getByRole("button", { name: "CTO CTO-ZS-004" }).closest("li")!;
     expect(within(first).getByText(/3,5 h sem serviço/)).toBeInTheDocument();
-    expect(within(first).getByRole("link", { name: "ver CTO" })).toHaveAttribute("href", "/ctos?cto=cto-4");
+    expect(within(first).getByRole("link", { name: "ver CTO" })).toHaveAttribute("href", "/ctos/cto-4");
 
     await userEvent.selectOptions(screen.getByRole("combobox", { name: /Período/ }), "30");
     expect(await screen.findByText("23 quedas nos últimos 30 dias")).toBeInTheDocument();

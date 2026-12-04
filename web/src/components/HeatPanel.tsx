@@ -114,7 +114,7 @@ export function HeatPanel({
                       <div className="text-right">
                         <span className="text-xs font-semibold tabular-nums">{valueText(data, h.value)}</span>
                         {h.cto_id && (
-                          <Link to={`/ctos?cto=${h.cto_id}`} className="block text-[11px] text-brand-600 hover:underline">
+                          <Link to={`/ctos/${h.cto_id}`} className="block text-[11px] text-brand-600 hover:underline">
                             ver CTO
                           </Link>
                         )}
