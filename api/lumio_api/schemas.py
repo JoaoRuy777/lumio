@@ -217,6 +217,7 @@ class OnuOut(BaseModel):
     last_change_at: datetime | None
     last_seen_at: datetime | None
     active_alarms: list[str]     # tipos dos alarmes abertos
+    match: str | None = None     # na busca: por que a ONU apareceu (PPPoE, MAC de um aparelho)
 
 
 class OnuPage(BaseModel):

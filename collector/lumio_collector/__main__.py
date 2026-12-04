@@ -15,6 +15,7 @@ import os
 
 import yaml
 
+from .acs import AcsSync
 from .commands import CommandRunner
 from .poller import OltConfig, OltWorker, probe
 from .registry import ApiRegistry
@@ -48,8 +49,9 @@ async def run_api(api_url: str, token: str, trap_listen: str, interval: float) -
     receiver = await start_trap_receiver([], host, int(port))
     registry = ApiRegistry(api_url, token, client, sink, receiver, interval=interval)
     commands = CommandRunner(api_url, token, client, redis_url)       # reiniciar ONU pedido no painel
+    acs = AcsSync(api_url, token, sink)                               # CPEs do ACS TR-069 de cada provedor
     logging.getLogger("lumio_collector").info("lendo OLTs de %s a cada %.0f s", api_url, interval)
-    await asyncio.gather(registry.run(), commands.run())
+    await asyncio.gather(registry.run(), commands.run(), acs.run())
 
 
 async def run_probe(address: str, community: str) -> int:

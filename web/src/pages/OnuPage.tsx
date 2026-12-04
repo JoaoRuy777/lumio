@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { acsLink, api, query, type AtRiskOnu, type Alarm, type Customer, type Me, type Onu, type Page, type Readings } from "../api";
 import { AlarmTable } from "../components/AlarmTable";
+import { OnuAcs } from "../components/OnuAcs";
 import { OnuReboot } from "../components/OnuReboot";
 import { RxChart, type Outage } from "../components/RxChart";
 import { Card, Loading } from "../components/ui";
@@ -222,6 +223,8 @@ export function OnuPage() {
           </dd>
         </div>
       </dl>
+
+      <OnuAcs onuId={o.id} />
 
       <Card
         title="Potência recebida (RX)"

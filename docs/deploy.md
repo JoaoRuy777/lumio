@@ -252,6 +252,23 @@ recusar). Confira a OID com a MIB da versão do equipamento antes de usar em pro
 Depois de atualizar o código, recrie o coletor e o simulador da coleta:
 `docker compose --env-file .env.lumio.local -f docker-compose.coleta.yml up -d --build collector simulator`.
 
+## Dados do ACS TR-069 (PPPoE, telefone, aparelhos, PPPoE trocado)
+
+Quem lê o ACS é o **coletor**, porque o ACS fica na rede do provedor (como as OLTs).
+Precisa de um ACS com a rota `/api/integration/cpes` (projeto acs-tr069, a partir da
+integração com a Lumio).
+
+1. No ACS, crie um usuário só para a Lumio (Usuários → perfil de leitura basta).
+2. Na Lumio, em Minha conta → ACS TR-069 → *Leitura das ONUs pelo coletor*, informe o
+   usuário e a senha. Em *Endereço da API* use o endereço que o **coletor** alcança
+   (ex.: `http://10.0.0.5:8090`); vazio usa o mesmo do botão "Abrir no ACS".
+3. Em até 1 minuto o quadro mostra "Funcionando" com quantas ONUs o ACS tem e quantas
+   casaram com ONUs da Lumio (pelo serial). Se falhar, o motivo aparece ali.
+
+O coletor pede ao ACS só o que mudou a cada minuto e relê tudo a cada hora. Depois de
+atualizar o código, aplique a migração 0017 e recrie coletor e worker:
+`docker compose --env-file .env.lumio.local -f docker-compose.coleta.yml up -d --build collector worker`.
+
 ## Assistente de IA (Google Gemini)
 
 O painel tem um assistente (botão **Assistente** no topo) que responde sobre a

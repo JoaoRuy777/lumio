@@ -78,7 +78,18 @@ simulador ──SNMP/traps──▶ coletor ──Redis Stream──▶ worker �
 - **Integração com o ACS TR-069**: o administrador informa o endereço do ACS do
   provedor (Minha conta → ACS TR-069) e a página de cada ONU ganha o botão
   **Abrir no ACS**, que abre `<acs>/abrir?serial=<serial>` numa aba nova. O login
-  é o do próprio ACS; a Lumio não guarda credencial dele.
+  é o do próprio ACS.
+- **Dados do ACS na Lumio (pelo coletor)**: com um usuário da API do ACS em Minha
+  conta → ACS TR-069 (senha cifrada, como a community), o coletor lê a cada minuto,
+  em `/api/integration/cpes` do ACS, o que mudou em cada CPE (leitura completa a
+  cada hora). A página da ONU mostra internet (PPPoE conectado, login, IP, tempo
+  ligada), telefone (linha registrada ou não), Wi-Fi e os **aparelhos na rede do
+  cliente** (nome, MAC, IP, Wi-Fi ou cabo). A busca do topo acha a ONU pelo **login
+  PPPoE** e pelo **MAC** de um aparelho, em qualquer formato. Quando o ACS acusa
+  **PPPoE trocado** (login de um cliente na ONU de outro), a Lumio abre o chamado
+  `pppoe_swapped` na ONU, com aviso, e fecha quando o ACS normaliza. O serial casa
+  nos dois formatos (`HWTC1A2B3C4D` e `485754431A2B3C4D`). O estado da leitura
+  (funcionando ou o erro) aparece em Minha conta.
 - **Saúde da PON** (OLT → PON, ou o cartão na Visão geral): veredito (rompida,
   instável, atenção, estável), quedas por hora, **por causa** (a OLT informa: perda de
   sinal LOS/LOSi, falta de energia/dying gasp, reinício...) e as ONUs que mais caem,
@@ -188,6 +199,7 @@ cd web && npx playwright install chromium && npx playwright test   # o mesmo no 
 | `onu_rx_low` | warning | sinal < −27 dBm (trap ou leitura) | sinal ≥ −26 dBm (histerese) |
 | `olt_cpu_high` | major | CPU ≥ 85 % (trap ou leitura) | CPU < 80 % |
 | `olt_unreachable` | critical | OLT não responde ao SNMP | volta a responder |
+| `pppoe_swapped` | minor | o ACS acusa PPPoE trocado na ONU (lido pelo coletor) | o ACS deixa de acusar |
 
 - **Deduplicação**: no máximo um alarme aberto por tipo e objeto (OLT, PON ou
   ONU). Evento repetido só incrementa `occurrences`. Depois de encerrado, uma
@@ -283,6 +295,8 @@ Documentação interativa em http://localhost:8000/api/docs. Principais rotas:
 | `POST /api/onus/{id}/reboot`, `GET /api/onus/{id}/commands` | reiniciar a ONU e acompanhar o comando (pendente → enviado → concluído/falhou) |
 | `POST /api/internal/collector/commands/claim`, `.../{id}/result` | coletor: pega os comandos pendentes e devolve o resultado (token de serviço) |
 | `GET/PUT /api/acs-link` | endereço do ACS TR-069 (admin; `{"url": ""}` desliga o botão); também vem em `acs_url` no `/api/auth/me` |
+| `GET/PUT /api/acs-integration` | usuário da API do ACS para o coletor (admin; `password` só quando muda, `username` vazio desliga) e estado da última leitura |
+| `GET /api/onus/{id}/cpe` | o que o ACS sabe da ONU: PPPoE em uso x cadastrado, WAN, telefone, aparelhos conectados (`null` se o ACS não a conhece) |
 | `/api/notification-channels` | canais (CRUD; criar e remover exigem admin); `POST …/{id}/test`, `GET …/{id}/deliveries`, `POST …/{id}/rotate-secret` |
 | `GET /api/reports/availability` | disponibilidade por OLT e piores ONUs; `from`, `to` (com fuso), `format=json|csv|pdf` |
 | `GET /api/reports/alarms` | alarmes do período, por tipo e MTTR; mesmos parâmetros |
@@ -344,6 +358,7 @@ vezes (ex.: 10 ticks de `{"minutes": 1}`) em vez de um tick longo.
 {"type": "onu_optical", "olt": "olt-centro", "ts": "...", "onus": [{"pon": "0/1/0", "onu": 0, "rx_dbm": -20.16, "tx_dbm": 2.2}]}
 {"type": "olt_health",  "olt": "olt-centro", "ts": "...", "cpu": 21.0, "temperature": 42.0, "uptime_s": 1234.5}
 {"type": "event",       "olt": "olt-centro", "ts": "...", "kind": "onu_offline", "source": "trap", "pon": "0/1/2", "onu": 0}
+{"type": "cpe", "tenant_id": "...", "ts": "...", "source": "acs", "cpe": {"serial": "485754431A2B3C4D", "pppoe": "...", "hosts": [...], "voip": [...], "alerts": [...]}}
 ```
 
 No modo `run-api`, todo registro leva também `olt_id` e `tenant_id` do cadastro;

@@ -174,6 +174,7 @@ export type AlarmKind =
   | "pon_fiber_cut"
   | "pon_unstable"
   | "onu_flapping"
+  | "pppoe_swapped"
   | "onu_offline"
   | "onu_rx_low"
   | "olt_unreachable"
@@ -278,6 +279,61 @@ export interface Onu {
   last_change_at: string | null;
   last_seen_at: string | null;
   active_alarms: AlarmKind[];
+  match?: string | null; // na busca: por que apareceu (PPPoE, MAC de um aparelho)
+}
+
+/** O que o ACS TR-069 sabe da ONU (lido pelo coletor). */
+export interface CpeHost {
+  mac: string;
+  ip: string | null;
+  name: string | null;
+  active: boolean | null;
+  interface: string | null;
+}
+
+export interface CpeVoipLine {
+  line: number;
+  enabled: boolean | null;
+  status: string | null;
+  registered: boolean;
+  username: string | null;
+  number: string | null;
+  server: string | null;
+}
+
+export interface OnuCpe {
+  serial: string;
+  acs_id: string;
+  model: string | null;
+  sw_version: string | null;
+  online: boolean;
+  last_inform: string | null;
+  uptime_s: number | null;
+  pppoe: string | null;
+  pppoe_expected: string | null;
+  pppoe_swapped: boolean;
+  client: string | null;
+  wan_status: string | null;
+  wan_ip: string | null;
+  ssid: string | null;
+  voip: CpeVoipLine[];
+  hosts: CpeHost[];
+  acs_alerts: { rule: string; title: string; opened: number | null }[];
+  tree_read_at: string | null;
+  updated_at: string;
+}
+
+export interface AcsIntegration {
+  panel_url: string | null;
+  api_url: string | null;
+  username: string | null;
+  has_password: boolean;
+  enabled: boolean;
+  sync_at: string | null;
+  sync_error: string | null;
+  acs_cpes: number | null;
+  cpes: number;
+  matched: number;
 }
 
 export interface Readings {

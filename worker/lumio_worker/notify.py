@@ -44,6 +44,7 @@ KIND_LABEL = {
     "pon_fiber_cut": "Rompimento de fibra",
     "pon_unstable": "PON instável",
     "onu_flapping": "ONU instável",
+    "pppoe_swapped": "PPPoE trocado",
     "onu_offline": "ONU offline",
     "onu_rx_low": "Sinal baixo",
     "olt_unreachable": "OLT inacessível",
@@ -139,6 +140,10 @@ def describe(n: asyncpg.Record) -> tuple[str, str, dict]:
         lines.append(f"Quedas na última hora: {details['drops_1h']} em {details.get('onus', '?')} ONUs")
     if details.get("diagnosis"):
         lines.append(f"Provável causa: {details['diagnosis']}")
+    if "pppoe_expected" in details:
+        lines.append(f"Login PPPoE na ONU: {details.get('pppoe') or '-'} (cadastrado: {details['pppoe_expected'] or '-'})")
+        if details.get("acs_title"):
+            lines.append(f"ACS: {details['acs_title']}")
     if n["event"] == "escalated":
         waiting = human_duration((datetime.now(timezone.utc) - n["alarm_created_at"]).total_seconds())
         subject = f"[Lumio] ESCALONADO: {kind} — {where} sem responsável há {waiting}"

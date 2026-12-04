@@ -48,6 +48,7 @@ SEVERITY = {
     "olt_cpu_high": "major",
     "onu_offline": "minor",
     "onu_rx_low": "warning",
+    "pppoe_swapped": "minor",       # PPPoE de um cliente na ONU de outro (visto pelo ACS)
 }
 
 

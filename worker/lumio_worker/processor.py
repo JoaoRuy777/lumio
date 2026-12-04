@@ -64,6 +64,9 @@ class Processor:
     # ------------------------------------------------------------ entrada
 
     async def handle(self, record: dict) -> None:
+        if record.get("type") == "cpe":          # do ACS: por provedor e serial, não por OLT
+            await self._handle_cpe(record)
+            return
         handler = getattr(self, f"_on_{record.get('type')}", None)
         if handler is None:
             log.debug("tipo ignorado: %s", record.get("type"))
@@ -99,6 +102,63 @@ class Processor:
             raise
         # Só depois do COMMIT: o painel nunca recebe aviso de algo que não foi gravado
         await self._publish(ctx)
+
+    # ------------------------------------------------------------ ACS TR-069
+
+    async def _handle_cpe(self, record: dict) -> None:
+        """Retrato de uma CPE lido no ACS: guarda em onu_cpe e, se a ONU é da Lumio, abre ou
+        fecha o chamado "PPPoE trocado" conforme o alerta do ACS."""
+        tenant_id, c = UUID(record["tenant_id"]), record["cpe"]
+        ts = datetime.fromisoformat(record["ts"])
+        epoch = lambda v: datetime.fromtimestamp(v, ts.tzinfo) if v else None  # noqa: E731
+        ctx = None
+        try:
+            async with self.pool.acquire() as conn, conn.transaction():
+                key = await conn.fetchval(
+                    """
+                    INSERT INTO onu_cpe (tenant_id, serial_key, serial, acs_id, model, sw_version, online, last_inform,
+                                         uptime_s, pppoe, pppoe_expected, client, wan_status, wan_ip, ssid, hosts, voip,
+                                         acs_alerts, tree_read_at, updated_at)
+                    VALUES ($1, lumio_serial_key($2), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                            $15::jsonb, $16::jsonb, $17::jsonb, $18, $19)
+                    ON CONFLICT (tenant_id, serial_key) DO UPDATE SET
+                        serial = EXCLUDED.serial, acs_id = EXCLUDED.acs_id, model = EXCLUDED.model,
+                        sw_version = EXCLUDED.sw_version, online = EXCLUDED.online, last_inform = EXCLUDED.last_inform,
+                        uptime_s = EXCLUDED.uptime_s, pppoe = EXCLUDED.pppoe, pppoe_expected = EXCLUDED.pppoe_expected,
+                        client = EXCLUDED.client, wan_status = EXCLUDED.wan_status, wan_ip = EXCLUDED.wan_ip,
+                        ssid = EXCLUDED.ssid, hosts = EXCLUDED.hosts, voip = EXCLUDED.voip,
+                        acs_alerts = EXCLUDED.acs_alerts, tree_read_at = EXCLUDED.tree_read_at,
+                        updated_at = EXCLUDED.updated_at
+                    WHERE onu_cpe.updated_at <= EXCLUDED.updated_at
+                    RETURNING serial_key
+                    """,
+                    tenant_id, c["serial"], c["id"], c.get("product_class"), c.get("sw_version"), bool(c.get("online")),
+                    epoch(c.get("last_inform")), c.get("uptime"), c.get("pppoe"), c.get("pppoe_expected"),
+                    c.get("client"), c.get("wan_status"), c.get("wan_ip"), c.get("ssid"),
+                    json.dumps(c.get("hosts") or []), json.dumps(c.get("voip") or []),
+                    json.dumps(c.get("alerts") or []), epoch(c.get("tree_updated")), ts,
+                )
+                if key is None:              # já havia um retrato mais novo
+                    return
+                onu = await conn.fetchrow(
+                    "SELECT id, olt_id, pon_id FROM onus WHERE tenant_id = $1 AND lumio_serial_key(serial) = $2 LIMIT 1",
+                    tenant_id, key)
+                if onu is None:              # CPE que a Lumio não monitora (outra OLT, roteador avulso)
+                    return
+                ctx = Ctx(conn, tenant_id, onu["olt_id"], ts, "acs")
+                ref = AlarmRef("pppoe_swapped", onu["id"])
+                swap = next((a for a in c.get("alerts") or [] if a.get("rule") == "pppoe_trocado"), None)
+                if swap and not await self._open_alarm_id(ctx, ref):   # cada leitura repete: abre uma vez só
+                    await self.open_alarm(ctx, ref, pon_id=onu["pon_id"], onu_id=onu["id"], details={
+                        "pppoe": c.get("pppoe"), "pppoe_expected": c.get("pppoe_expected"),
+                        "acs_title": swap.get("title"), "acs_client": c.get("client")})
+                elif not swap:
+                    await self.clear_alarm(ctx, ref)
+        except asyncpg.ForeignKeyViolationError:
+            log.info("provedor %s não existe mais; CPE %s ignorada", tenant_id, c.get("serial"))
+            return
+        if ctx:
+            await self._publish(ctx)
 
     async def _publish(self, ctx: Ctx) -> None:
         if not (self.redis and ctx.events):

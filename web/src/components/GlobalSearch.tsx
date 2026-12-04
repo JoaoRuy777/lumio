@@ -25,7 +25,8 @@ function useDebounced(value: string, ms = 200) {
 
 /**
  * Busca universal do topo (Ctrl+K): telas, chamados abertos, clientes, ONUs
- * (serial) e OLTs, numa lista só. Enter abre o resultado marcado.
+ * (serial; com o ACS integrado, também login PPPoE e MAC de aparelho do cliente)
+ * e OLTs, numa lista só. Enter abre o resultado marcado.
  */
 export function GlobalSearch({ pages }: { pages: { to: string; label: string }[] }) {
   const navigate = useNavigate();
@@ -94,7 +95,7 @@ export function GlobalSearch({ pages }: { pages: { to: string; label: string }[]
       out.push({
         group: "ONUs",
         label: o.serial ?? `ONU ${o.onu_index}`,
-        detail: `${o.olt_name} · PON ${o.pon} · ONU ${o.onu_index}`,
+        detail: `${o.match ? `${o.match} · ` : ""}${o.olt_name} · PON ${o.pon} · ONU ${o.onu_index}`,
         to: `/onus/${o.id}`,
       });
     for (const o of olts.data?.items ?? [])
@@ -156,7 +157,7 @@ export function GlobalSearch({ pages }: { pages: { to: string; label: string }[]
           onFocus={() => setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
           onKeyDown={onKeyDown}
-          placeholder="Buscar cliente, serial, OLT, chamado…"
+          placeholder="Buscar cliente, serial, PPPoE, MAC, chamado…"
           aria-label="Buscar cliente, serial, OLT ou chamado"
           className="h-9 w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-slate-400"
         />

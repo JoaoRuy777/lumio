@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from typing import Annotated, Literal
 from uuid import UUID
@@ -12,6 +13,7 @@ from pydantic import BaseModel
 
 from .. import trend
 from ..deps import TenantDb, User
+from .cpe import normalize_mac
 from ..schemas import OnuOut, OnuPage, PonOut, Reading, Readings
 
 router = APIRouter(tags=["rede"])
@@ -30,8 +32,8 @@ MAX_POINTS = 300
 RAW_STEP = timedelta(minutes=5)          # intervalo padrão da coleta de potência
 
 
-def to_onu(row: asyncpg.Record) -> OnuOut:
-    return OnuOut(**{k: row[k] for k in OnuOut.model_fields})
+def to_onu(row: asyncpg.Record, match: str | None = None) -> OnuOut:
+    return OnuOut(**{k: row[k] for k in OnuOut.model_fields if k != "match"}, match=match)
 
 
 ChassisState = Literal["online", "offline", "low", "trend", "unknown"]
@@ -121,7 +123,7 @@ async def list_onus(
     pon_id: UUID | None = None,
     state: Annotated[Literal["online", "offline", "unknown"] | None, Query(alias="status")] = None,
     rx_below: Annotated[float | None, Query(description="só ONUs com sinal abaixo deste valor (dBm)")] = None,
-    q: Annotated[str | None, Query(max_length=40, description="busca por serial")] = None,
+    q: Annotated[str | None, Query(max_length=40, description="serial, login PPPoE ou MAC (ONU ou aparelho do cliente)")] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> OnuPage:
@@ -143,14 +145,41 @@ async def list_onus(
         where.append("n.online IS NULL")
     if rx_below is not None:
         add("n.rx_dbm < ?", rx_below)
+    mac = normalize_mac(q)
     if q:
-        add("n.serial ILIKE ?", f"%{q.strip()}%")
+        # serial; ou, pelo ACS: login PPPoE em uso ou MAC de um aparelho na rede do cliente
+        args += [f"%{q.strip()}%", json.dumps([{"mac": mac}]) if mac else None]
+        a, b = len(args) - 1, len(args)
+        where.append(f"(n.serial ILIKE ${a} OR EXISTS (SELECT 1 FROM onu_cpe c WHERE c.tenant_id = n.tenant_id "
+                     f"AND c.serial_key = lumio_serial_key(n.serial) AND (c.pppoe ILIKE ${a} OR c.hosts @> ${b}::jsonb)))")
     cond = (" WHERE " + " AND ".join(where)) if where else ""
     total = await db.fetchval("SELECT count(*) FROM onus n" + cond, *args)
     # offline primeiro (é o que o operador procura), depois por posição na rede
     rows = await db.fetch(f"{ONU_SELECT}{cond} ORDER BY n.online NULLS FIRST, o.name, p.name, n.onu_index "
                           f"LIMIT {int(limit)} OFFSET {int(offset)}", *args)
-    return OnuPage(items=[to_onu(r) for r in rows], total=total)
+    matches = await _search_matches(db, rows, q, mac) if q else {}
+    return OnuPage(items=[to_onu(r, matches.get(r["id"])) for r in rows], total=total)
+
+
+async def _search_matches(db, rows, q: str, mac: str | None) -> dict[UUID, str]:
+    """Para quem não bateu pelo serial: o login PPPoE ou o aparelho que trouxe a ONU na busca."""
+    term = q.strip().lower()
+    others = [r for r in rows if term not in (r["serial"] or "").lower()]
+    if not others:
+        return {}
+    cpes = await db.fetch("SELECT lumio_serial_key(n.serial) AS k, n.id, c.pppoe, c.hosts FROM onus n "
+                          "JOIN onu_cpe c ON c.tenant_id = n.tenant_id AND c.serial_key = lumio_serial_key(n.serial) "
+                          "WHERE n.id = ANY($1::uuid[])", [r["id"] for r in others])
+    out = {}
+    for c in cpes:
+        if c["pppoe"] and term in c["pppoe"].lower():
+            out[c["id"]] = f"PPPoE {c['pppoe']}"
+            continue
+        hosts = json.loads(c["hosts"]) if isinstance(c["hosts"], str) else c["hosts"]
+        h = next((h for h in hosts if h.get("mac") == mac), None)
+        if h:
+            out[c["id"]] = f"aparelho {h['mac']}" + (f" ({h['name']})" if h.get("name") else "")
+    return out
 
 
 @router.get("/onus/{onu_id}", response_model=OnuOut)

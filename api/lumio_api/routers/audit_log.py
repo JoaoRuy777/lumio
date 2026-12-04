@@ -46,6 +46,7 @@ ACTION_LABEL = {
     "assistant.ask": "Perguntou ao assistente de IA",
     "status_page.update": "Alterou a página pública de status",
     "acs.update": "Alterou o endereço do ACS TR-069",
+    "acs.integration": "Alterou o acesso à API do ACS TR-069",
 }
 
 Category = Literal["auth", "user", "olt", "channel", "escalation", "maintenance", "customer", "cto", "onu", "assistant", "status_page", "acs"]

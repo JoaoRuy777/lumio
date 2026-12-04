@@ -19,6 +19,7 @@ const KIND_COLOR: Record<AlarmKind, string> = {
   pon_fiber_cut: "#dc2626",
   pon_unstable: "#ea580c",
   onu_flapping: "#94a3b8",
+  pppoe_swapped: "#eab308",
   olt_unreachable: "#dc2626",
   olt_cpu_high: "#ea580c",
   onu_offline: "#eab308",

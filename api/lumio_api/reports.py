@@ -29,6 +29,7 @@ KIND_LABEL = {
     "pon_fiber_cut": "Rompimento de fibra",
     "pon_unstable": "PON instável",
     "onu_flapping": "ONU instável",
+    "pppoe_swapped": "PPPoE trocado",
     "onu_offline": "ONU offline",
     "onu_rx_low": "Sinal baixo",
     "olt_unreachable": "OLT inacessível",
