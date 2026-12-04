@@ -1,8 +1,9 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Customer, CustomerState, Cto, MapData, MapOlt } from "../api";
 import { dbm } from "../format";
+import { HeatLayer, type HeatDatum } from "./heatLayer";
 
 import { CTO_COLOR, CTO_LABEL, STATE_COLOR, STATE_LABEL } from "../mapStates";
 export { STATE_COLOR, STATE_LABEL };
@@ -75,6 +76,27 @@ function oltIcon(o: MapOlt): L.DivIcon {
   });
 }
 
+/** Mancha de calor por cima do mapa (no lugar dos pontos dos clientes). */
+export interface HeatOverlay {
+  points: HeatDatum[];
+  gradient: Record<number, string>;
+}
+
+// agrupamento: a partir de quantos clientes e até que zoom; só junta quem está sem problema
+const CLUSTER_MIN = 80;
+const CLUSTER_MAX_ZOOM = 15;
+const CLUSTER_PX = 80;
+const CLUSTERED = new Set<CustomerState>(["online", "unknown"]);
+
+function clusterIcon(n: number): L.DivIcon {
+  const size = n < 10 ? 28 : n < 100 ? 34 : 40;
+  return L.divIcon({
+    className: "",
+    iconSize: [size, size],
+    html: `<span class="lumio-cluster" style="width:${size}px;height:${size}px">${n}</span>`,
+  });
+}
+
 export interface FocusTarget {
   lat: number;
   lon: number;
@@ -98,8 +120,11 @@ export function NetworkMap({
   highlight,
   pick,
   onPick,
+  heat,
 }: {
   data: MapData;
+  /** mapa de calor: esconde os pontos dos clientes e desenha a mancha */
+  heat?: HeatOverlay | null;
   visible: Set<CustomerState>;
   /** mostra as CTOs (losangos coloridos pelo estado) */
   showCtos?: boolean;
@@ -125,6 +150,8 @@ export function NetworkMap({
   const pickLayer = useRef<L.LayerGroup | null>(null);
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
+  const heatLayer = useRef<HeatLayer | null>(null);
+  const [zoom, setZoom] = useState(13);
 
   // cria o mapa uma vez
   useEffect(() => {
@@ -141,6 +168,7 @@ export function NetworkMap({
     pickLayer.current = L.layerGroup().addTo(m);
     map.current = m;
     m.on("click", (e: L.LeafletMouseEvent) => onPickRef.current?.(e.latlng.lat, e.latlng.lng));
+    m.on("zoomend", () => setZoom(m.getZoom()));
     // links dentro dos cartões navegam sem recarregar a página
     const onClick = (e: MouseEvent) => {
       const a = (e.target as HTMLElement).closest("a[data-link]") as HTMLAnchorElement | null;
@@ -178,7 +206,7 @@ export function NetworkMap({
     g.clearLayers();
     const olts = new Map(data.olts.map((o) => [o.id, o]));
     const ctos = new Map((data.ctos ?? []).map((t) => [t.id, t]));
-    const shown = data.customers.filter((c) => visible.has(c.state) && c.lat !== null && c.lon !== null);
+    const shown = heat ? [] : data.customers.filter((c) => visible.has(c.state) && c.lat !== null && c.lon !== null);
     const faded = { weight: 1.5, opacity: 0.45, dashArray: "4 4" };
 
     // caminho da fibra afetada: OLT -> CTO -> clientes sem serviço (sem CTO, direto da OLT)
@@ -197,10 +225,32 @@ export function NetworkMap({
         }
       }
     }
+    // longe e com muitos clientes: junta os sem problema em grupos (clique aproxima)
+    const z = m.getZoom();
+    const solo = new Set<Customer>(shown);
+    if (shown.length >= CLUSTER_MIN && z < CLUSTER_MAX_ZOOM) {
+      const cells = new Map<string, Customer[]>();
+      for (const c of shown) {
+        if (!CLUSTERED.has(c.state)) continue;
+        const p = m.project([c.lat!, c.lon!], z);
+        const key = `${Math.floor(p.x / CLUSTER_PX)}:${Math.floor(p.y / CLUSTER_PX)}`;
+        cells.set(key, [...(cells.get(key) ?? []), c]);
+      }
+      for (const members of cells.values()) {
+        if (members.length < 2) continue;
+        for (const c of members) solo.delete(c);
+        const lat = members.reduce((s, c) => s + c.lat!, 0) / members.length;
+        const lon = members.reduce((s, c) => s + c.lon!, 0) / members.length;
+        const box = L.latLngBounds(members.map((c) => [c.lat!, c.lon!] as [number, number]));
+        L.marker([lat, lon], { icon: clusterIcon(members.length), title: `${members.length} clientes com serviço` })
+          .on("click", () => m.fitBounds(box, { padding: [40, 40], maxZoom: CLUSTER_MAX_ZOOM + 1 }))
+          .addTo(g);
+      }
+    }
     // clientes: os normais por baixo, os com problema por cima
     const order: CustomerState[] = ["online", "unknown", "trend", "low", "offline"];
     for (const state of order) {
-      for (const c of shown.filter((x) => x.state === state)) {
+      for (const c of shown.filter((x) => x.state === state && solo.has(x))) {
         if (state === "offline") {
           L.marker([c.lat!, c.lon!], {
             icon: L.divIcon({ className: "", iconSize: [0, 0], html: '<span class="lumio-pulse"></span>' }),
@@ -253,7 +303,21 @@ export function NetworkMap({
         fitted.current = true;
       }
     }
-  }, [data, visible, showCtos, highlight]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, visible, showCtos, highlight, zoom, !!heat]);
+
+  // mancha de calor
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    if (!heat) {
+      heatLayer.current?.remove();
+      heatLayer.current = null;
+      return;
+    }
+    if (heatLayer.current) heatLayer.current.setData(heat.points, heat.gradient);
+    else heatLayer.current = new HeatLayer(heat.points, heat.gradient).addTo(m);
+  }, [heat]);
 
   // ponto da viabilidade e o alcance do drop
   useEffect(() => {

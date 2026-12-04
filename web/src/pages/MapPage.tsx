@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { api, type Customer, type CustomerState, type MapData } from "../api";
+import { api, type Customer, type CustomerState, type HeatLayerName, type MapData } from "../api";
 import { Card, Loading } from "../components/ui";
 import { NetworkMap, type FocusTarget, type PickPoint } from "../components/NetworkMap";
 import { ViabilityPanel } from "../components/ViabilityPanel";
+import { HeatPanel, useHeat } from "../components/HeatPanel";
+import { HEAT_GRADIENTS } from "../components/heatLayer";
 import { CTO_COLOR, CTO_LABEL, STATE_COLOR, STATE_LABEL } from "../mapStates";
 
 const STATES: CustomerState[] = ["offline", "low", "trend", "online", "unknown"];
@@ -19,6 +21,15 @@ export function MapPage() {
   const [pick, setPick] = useState<PickPoint | null>(null);
   const [highlight, setHighlight] = useState<Set<string>>(() => new Set());
   const { data, isPending, error } = useQuery({ queryKey: ["map"], queryFn: () => api<MapData>("/map"), refetchInterval: 20_000 });
+  // mapa de calor: camada e período das quedas
+  const [heatOn, setHeatOn] = useState(false);
+  const [heatLayer, setHeatLayer] = useState<HeatLayerName>("outages");
+  const [days, setDays] = useState(7);
+  const heat = useHeat(heatOn, heatLayer, days);
+  const overlay = useMemo(
+    () => (heatOn && heat.data ? { points: heat.data.points, gradient: HEAT_GRADIENTS[heat.data.layer] } : null),
+    [heatOn, heat.data],
+  );
 
   const counts = useMemo(() => {
     const c = Object.fromEntries(STATES.map((s) => [s, 0])) as Record<CustomerState, number>;
@@ -72,8 +83,24 @@ export function MapPage() {
         <div className="flex flex-wrap items-center gap-4">
           <button
             type="button"
+            aria-pressed={heatOn}
+            onClick={() => {
+              setHeatOn((v) => !v);
+              setViab(false);
+              setPick(null);
+              setHighlight(new Set());
+            }}
+            className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${
+              heatOn ? "border-orange-600 bg-orange-600 text-white" : "border-orange-500/40 bg-orange-50 text-orange-700 hover:bg-orange-100"
+            }`}
+          >
+            {heatOn ? "Sair do mapa de calor" : "Mapa de calor"}
+          </button>
+          <button
+            type="button"
             aria-pressed={viab}
             onClick={() => {
+              setHeatOn(false);
               setViab((v) => !v);
               setPick(null);
               setHighlight(new Set());
@@ -115,9 +142,21 @@ export function MapPage() {
             highlight={highlight}
             pick={viab ? pick : null}
             onPick={viab ? (lat, lon) => setPick((p) => ({ lat, lon, radius_m: p?.radius_m ?? 300 })) : undefined}
+            heat={overlay}
           />
 
           <div className="space-y-4">
+            {heatOn && (
+              <HeatPanel
+                layer={heatLayer}
+                days={days}
+                onLayer={setHeatLayer}
+                onDays={setDays}
+                data={heat.data}
+                loading={heat.isPending}
+                onFocus={(lat, lon) => setFocus({ lat, lon, key: Date.now() })}
+              />
+            )}
             {viab && (
               <ViabilityPanel
                 pick={pick}

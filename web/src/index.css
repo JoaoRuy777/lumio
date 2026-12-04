@@ -166,6 +166,22 @@ body {
 .lumio-picking {
   cursor: crosshair !important;
 }
+.lumio-cluster {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: rgb(22 163 74 / 0.85);
+  color: #fff;
+  font: 600 12px/1 system-ui, sans-serif;
+  box-shadow: 0 0 0 4px rgb(22 163 74 / 0.25), 0 1px 3px rgb(0 0 0 / 0.3);
+  cursor: pointer;
+}
+.lumio-heat {
+  position: absolute;
+  opacity: 0.8;
+}
+
 .lumio-pulse {
   position: relative;
   display: block;

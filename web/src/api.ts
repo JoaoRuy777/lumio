@@ -668,3 +668,25 @@ export interface ChassisPon {
   fiber_cut: boolean;
   in_maintenance: boolean;
 }
+
+// ---------------------------------------------------------------- mapa de calor
+export type HeatLayerName = "outages" | "signal" | "occupancy";
+
+export interface Hotspot {
+  label: string;
+  lat: number;
+  lon: number;
+  /** quedas, dBm médio ou % de ocupação (conforme a camada) */
+  value: number;
+  detail: string;
+  cto_id: string | null;
+}
+
+export interface HeatData {
+  layer: HeatLayerName;
+  days: number;
+  points: { lat: number; lon: number; weight: number }[];
+  hotspots: Hotspot[];
+  /** quedas no período / clientes com sinal fraco / CTOs cheias */
+  total: number;
+}
