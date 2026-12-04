@@ -233,7 +233,23 @@ export function Ticket({ id, me, layout = "page", onClose }: { id: string; me: M
         <p className="mt-1 text-sm text-slate-500">
           {location(a)}
           {a.customer_name && <> · cliente {a.customer_name}</>}
-          {a.affected_customers > 0 && <> · {a.affected_customers} clientes afetados</>} · aberto em {dateTime(a.created_at)}
+          {a.affected_customers > 0 && (
+            <>
+              {" "}
+              · {a.affected_customers} clientes afetados
+              {a.status !== "cleared" && (
+                <>
+                  {" "}
+                  (
+                  <Link to={`/mapa?chamado=${a.id}`} className="font-medium text-brand-600 hover:underline">
+                    ver no mapa
+                  </Link>
+                  )
+                </>
+              )}
+            </>
+          )}{" "}
+          · aberto em {dateTime(a.created_at)}
         </p>
         <div className="mt-2 flex flex-wrap gap-2">
           <AlarmStatusBadge status={a.status} />

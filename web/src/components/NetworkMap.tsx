@@ -121,8 +121,11 @@ export function NetworkMap({
   pick,
   onPick,
   heat,
+  fit,
 }: {
   data: MapData;
+  /** enquadra estes pontos quando a chave muda (ex.: ao filtrar) */
+  fit?: { key: string; points: [number, number][] } | null;
   /** mapa de calor: esconde os pontos dos clientes e desenha a mancha */
   heat?: HeatOverlay | null;
   visible: Set<CustomerState>;
@@ -340,6 +343,13 @@ export function NetworkMap({
   useEffect(() => {
     if (focus && map.current) map.current.flyTo([focus.lat, focus.lon], 17, { duration: 0.8 });
   }, [focus]);
+
+  useEffect(() => {
+    if (!fit?.points.length || !map.current) return;
+    touched.current = true; // o usuário escolheu o recorte: não volta ao enquadramento geral
+    map.current.fitBounds(L.latLngBounds(fit.points), { padding: [40, 40], maxZoom: 16 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fit?.key]);
 
   return <div ref={el} className={`z-0 w-full overflow-hidden ${bare ? "" : "rounded-xl border border-slate-200"} ${className}`} role="region" aria-label="Mapa da rede" />;
 }

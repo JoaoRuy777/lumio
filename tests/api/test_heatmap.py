@@ -59,3 +59,25 @@ async def test_outro_provedor_nao_ve(client, net):
     for layer in ("outages", "signal", "occupancy"):
         r = (await client.get("/api/map/heat", headers=other, params={"layer": layer})).json()
         assert (r["points"], r["hotspots"], r["total"]) == ([], [], 0)
+
+
+async def test_linha_do_tempo(client, net, pool):
+    await setup_ctos(client, net)
+    await net["fiber_cut"]()
+    tl = await get(client, net, "/map/timeline", hours=6)
+    assert len(tl["outages"]) == 8 and not tl["truncated"]
+    assert all(o["end"] is None and not o["planned"] for o in tl["outages"])
+    assert tl["start"] < tl["outages"][0]["start"] <= tl["end"]
+
+    # queda que já tinha acabado antes da janela não vem; a que acabou dentro vem com o fim
+    await pool.execute("UPDATE alarms SET created_at = now() - interval '9 hours', cleared_at = now() - interval '8 hours' "
+                       "WHERE id IN (SELECT id FROM alarms WHERE kind = 'onu_offline' ORDER BY id LIMIT 3)")
+    await pool.execute("UPDATE alarms SET created_at = now() - interval '2 hours', cleared_at = now() - interval '1 hour' "
+                       "WHERE id IN (SELECT id FROM alarms WHERE kind = 'onu_offline' AND cleared_at IS NULL ORDER BY id LIMIT 2)")
+    tl = await get(client, net, "/map/timeline", hours=6)
+    assert len(tl["outages"]) == 5 and sum(o["end"] is not None for o in tl["outages"]) == 2
+    assert len((await get(client, net, "/map/timeline", hours=12))["outages"]) == 8
+
+    other = await signup(client, company="Provedor B", email="admin@b.com.br")
+    assert (await client.get("/api/map/timeline", headers=other)).json()["outages"] == []
+    assert (await client.get("/api/map/timeline", headers=net["headers"], params={"hours": 500})).status_code == 422

@@ -79,6 +79,13 @@ simulador ──SNMP/traps──▶ coletor ──Redis Stream──▶ worker �
   provedor (Minha conta → ACS TR-069) e a página de cada ONU ganha o botão
   **Abrir no ACS**, que abre `<acs>/abrir?serial=<serial>` numa aba nova. O login
   é o do próprio ACS; a Lumio não guarda credencial dele.
+- **Linha do tempo** (Mapa da rede → Linha do tempo): volta o mapa a qualquer instante
+  das últimas 6 h, 24 h ou 7 dias, com os clientes sem serviço e as CTOs como estavam
+  naquela hora. A régua marca as levas de quedas (vermelho; azul para reinício ou
+  manutenção), "Reproduzir" mostra o incidente acontecendo e a lista leva direto a cada
+  leva de quedas.
+- **Filtros do mapa**: OLT, PON e bairro; o chamado tem o link "ver no mapa", que abre
+  o mapa só com os clientes dele (`/mapa?chamado=<id>`).
 - **Mapa de calor** (Mapa da rede → Mapa de calor): três camadas, cada uma com a
   lista dos pontos críticos (por CTO ou, sem CTO, por PON). **Quedas**: onde os
   clientes mais ficaram sem serviço em 7, 30 ou 90 dias, sem contar reinício pedido
@@ -261,6 +268,7 @@ Documentação interativa em http://localhost:8000/api/docs. Principais rotas:
 | `GET /api/alarms` | alarmes: `status` (`open`, `cleared`, `all`...), `severity`, `olt_id`, `onu_id`, `parent_id`, `from`/`to` |
 | `POST /api/alarms/{id}/ack` | reconhecer (vale também para as ONUs de um rompimento) |
 | `GET /api/events` | avisos em tempo real (SSE) do provedor logado |
+| `GET /api/map/timeline?hours=24` | linha do tempo: as quedas de cada cliente na janela (até 7 dias) |
 | `GET /api/map/heat?layer=outages\|signal\|occupancy&days=7` | mapa de calor: pontos com peso de 0 a 1, os pontos críticos e o total |
 | `POST /api/onus/{id}/reboot`, `GET /api/onus/{id}/commands` | reiniciar a ONU e acompanhar o comando (pendente → enviado → concluído/falhou) |
 | `POST /api/internal/collector/commands/claim`, `.../{id}/result` | coletor: pega os comandos pendentes e devolve o resultado (token de serviço) |

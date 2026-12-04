@@ -5,6 +5,7 @@ pontos críticos (CTO ou PON) para agir."""
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
@@ -140,3 +141,45 @@ async def heatmap(
                         cto_id=str(t.id), detail=f"{t.used}/{t.ports} portas · {t.free} livres")
                 for t in ranked if t.used][:8]
     return HeatOut(layer=layer, days=days, points=points, hotspots=hotspots, total=sum(1 for t in ctos if t.free == 0))
+
+
+# ------------------------------------------------------------------ linha do tempo
+TIMELINE_LIMIT = 5000
+
+
+class Outage(BaseModel):
+    customer_id: str
+    start: datetime
+    end: datetime | None         # ainda sem serviço
+    planned: bool                # reinício pedido na Lumio ou manutenção
+
+
+class TimelineOut(BaseModel):
+    start: datetime
+    end: datetime
+    outages: list[Outage]
+    truncated: bool              # mais quedas do que o limite: só as primeiras vieram
+
+
+@router.get("/map/timeline", response_model=TimelineOut,
+            summary="Linha do tempo: quando cada cliente ficou sem serviço na janela")
+async def timeline(
+    user: User, db: TenantDb,
+    hours: Annotated[int, Query(ge=1, le=168, description="tamanho da janela, até agora")] = 24,
+) -> TimelineOut:
+    end = await db.fetchval("SELECT now()")
+    start = end - timedelta(hours=hours)
+    rows = await db.fetch(
+        """
+        SELECT c.id AS customer_id, a.created_at AS start, a.cleared_at AS "end",
+               (a.command_id IS NOT NULL OR a.maintenance_id IS NOT NULL) AS planned
+        FROM alarms a
+        JOIN onus n ON n.id = a.onu_id
+        JOIN customers c ON c.tenant_id = n.tenant_id AND c.onu_serial = n.serial
+        WHERE a.kind = 'onu_offline' AND a.created_at <= $2 AND coalesce(a.cleared_at, $2) > $1
+        ORDER BY a.created_at
+        LIMIT $3
+        """, start, end, TIMELINE_LIMIT + 1)
+    return TimelineOut(start=start, end=end, truncated=len(rows) > TIMELINE_LIMIT,
+                       outages=[Outage(customer_id=str(r["customer_id"]), start=r["start"], end=r["end"],
+                                       planned=r["planned"]) for r in rows[:TIMELINE_LIMIT]])

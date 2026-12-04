@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { api, type Customer, type CustomerState, type HeatLayerName, type MapData } from "../api";
 import { Card, Loading } from "../components/ui";
 import { NetworkMap, type FocusTarget, type PickPoint } from "../components/NetworkMap";
@@ -8,6 +8,31 @@ import { ViabilityPanel } from "../components/ViabilityPanel";
 import { HeatPanel, useHeat } from "../components/HeatPanel";
 import { HEAT_GRADIENTS } from "../components/heatLayer";
 import { CTO_COLOR, CTO_LABEL, STATE_COLOR, STATE_LABEL } from "../mapStates";
+import { TimelineBar, TimelineEvents } from "../components/TimelineBar";
+import { mapAt, spansByCustomer, timelineEvents, type TimelineData } from "../timeline";
+
+type Mode = "live" | "heat" | "viab" | "time";
+
+const selectClass = "rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm";
+
+/** Filtra o mapa por OLT, PON, bairro ou chamado (CTOs e OLTs acompanham os clientes). */
+function filterMap(data: MapData, f: { olt: string; pon: string; district: string; ticket: string | null }): MapData {
+  if (!f.olt && !f.pon && !f.district && !f.ticket) return data;
+  const customers = data.customers.filter(
+    (c) =>
+      (!f.olt || c.olt_id === f.olt) &&
+      (!f.pon || c.pon === f.pon) &&
+      (!f.district || c.district === f.district) &&
+      (!f.ticket || c.ticket_id === f.ticket),
+  );
+  const ctoIds = new Set(customers.map((c) => c.cto_id));
+  const ctos = (data.ctos ?? []).filter((t) =>
+    f.district || f.ticket ? ctoIds.has(t.id) : (!f.olt || t.olt_id === f.olt) && (!f.pon || t.pon === f.pon),
+  );
+  const oltIds = new Set([...customers.map((c) => c.olt_id), ...ctos.map((t) => t.olt_id)]);
+  const olts = data.olts.filter((o) => (f.olt ? o.id === f.olt : !f.ticket || oltIds.has(o.id)));
+  return { ...data, customers, ctos, olts };
+}
 
 const STATES: CustomerState[] = ["offline", "low", "trend", "online", "unknown"];
 
@@ -16,18 +41,79 @@ export function MapPage() {
   const [visible, setVisible] = useState<Set<CustomerState>>(new Set(STATES));
   const [focus, setFocus] = useState<FocusTarget | null>(null);
   const [showCtos, setShowCtos] = useState(true);
-  // viabilidade: modo ligado, ponto escolhido (clique ou endereço) e CTOs em destaque
-  const [viab, setViab] = useState(false);
+  const [mode, setMode] = useState<Mode>("live");
+  const viab = mode === "viab";
+  const heatOn = mode === "heat";
+  const timeOn = mode === "time";
+  // filtros (o chamado vem pelo link "Ver no mapa" do chamado)
+  const [params, setParams] = useSearchParams();
+  const ticket = params.get("chamado");
+  const [olt, setOlt] = useState("");
+  const [pon, setPon] = useState("");
+  const [district, setDistrict] = useState("");
+  // viabilidade: ponto escolhido (clique ou endereço) e CTOs em destaque
   const [pick, setPick] = useState<PickPoint | null>(null);
   const [highlight, setHighlight] = useState<Set<string>>(() => new Set());
-  const { data, isPending, error } = useQuery({ queryKey: ["map"], queryFn: () => api<MapData>("/map"), refetchInterval: 20_000 });
+  const {
+    data: raw,
+    isPending,
+    error,
+  } = useQuery({
+    queryKey: ["map"],
+    queryFn: () => api<MapData>("/map"),
+    refetchInterval: 20_000,
+  });
+  const filtered = useMemo(() => (raw ? filterMap(raw, { olt, pon, district, ticket }) : undefined), [raw, olt, pon, district, ticket]);
+  // linha do tempo: janela, instante escolhido e o mapa naquele instante
+  const [hours, setHours] = useState(24);
+  const [t, setT] = useState(() => Date.now());
+  const timeline = useQuery({
+    queryKey: ["map", "timeline", hours],
+    queryFn: () => api<TimelineData>(`/map/timeline?hours=${hours}`),
+    enabled: timeOn,
+    staleTime: 60_000,
+  });
+  const tlEnd = timeline.data ? Date.parse(timeline.data.end) : 0;
+  useEffect(() => {
+    if (tlEnd) setT(tlEnd);
+  }, [tlEnd]);
+  const spans = useMemo(() => spansByCustomer(timeline.data?.outages ?? [], tlEnd), [timeline.data, tlEnd]);
+  const data = useMemo(
+    () => (filtered && timeOn && timeline.data && t < tlEnd ? mapAt(filtered, spans, t) : filtered),
+    [filtered, timeOn, timeline.data, t, tlEnd, spans],
+  );
+  const events = useMemo(() => {
+    if (!timeline.data || !filtered) return [];
+    const ids = new Set(filtered.customers.map((c) => c.id));
+    return timelineEvents(
+      timeline.data.outages.filter((o) => ids.has(o.customer_id)),
+      filtered.customers,
+    );
+  }, [timeline.data, filtered]);
+  const onT = useCallback((x: number) => setT(x), []);
+  // ao filtrar, enquadra o que sobrou
+  const filterKey = [olt, pon, district, ticket ?? ""].join("|");
+  const fit = useMemo(() => {
+    if (filterKey === "|||" || !filtered) return null;
+    const points = [
+      ...filtered.customers.filter((c) => c.lat !== null && c.lon !== null).map((c) => [c.lat!, c.lon!] as [number, number]),
+      ...(filtered.ctos ?? []).map((x) => [x.lat, x.lon] as [number, number]),
+    ];
+    return { key: filterKey, points };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterKey, !!filtered]);
   // mapa de calor: camada e período das quedas
-  const [heatOn, setHeatOn] = useState(false);
   const [heatLayer, setHeatLayer] = useState<HeatLayerName>("outages");
   const [days, setDays] = useState(7);
   const heat = useHeat(heatOn, heatLayer, days);
   const overlay = useMemo(
-    () => (heatOn && heat.data ? { points: heat.data.points, gradient: HEAT_GRADIENTS[heat.data.layer] } : null),
+    () =>
+      heatOn && heat.data
+        ? {
+            points: heat.data.points,
+            gradient: HEAT_GRADIENTS[heat.data.layer],
+          }
+        : null,
     [heatOn, heat.data],
   );
 
@@ -61,8 +147,38 @@ export function MapPage() {
   for (const t of ctos) ctoCounts[t.state] += 1;
   const freePorts = ctos.reduce((n, t) => n + t.free, 0);
 
+  const pons = useMemo(
+    () =>
+      [
+        ...new Set(
+          (raw?.customers ?? [])
+            .filter((c) => !olt || c.olt_id === olt)
+            .map((c) => c.pon)
+            .filter(Boolean) as string[],
+        ),
+      ].sort(),
+    [raw, olt],
+  );
+  const districts = useMemo(
+    () =>
+      [
+        ...new Set(
+          (raw?.customers ?? [])
+            .filter((c) => !olt || c.olt_id === olt)
+            .map((c) => c.district)
+            .filter(Boolean) as string[],
+        ),
+      ].sort((a, b) => a.localeCompare(b, "pt-BR")),
+    [raw, olt],
+  );
+  const switchMode = (m: Mode) => {
+    setMode((cur) => (cur === m ? "live" : m));
+    setPick(null);
+    setHighlight(new Set());
+  };
+
   if (isPending) return <Loading rows={6} />;
-  if (error || !data)
+  if (error || !data || !raw)
     return (
       <p role="alert" className="text-sm text-red-700">
         Erro ao carregar o mapa.
@@ -83,15 +199,22 @@ export function MapPage() {
         <div className="flex flex-wrap items-center gap-4">
           <button
             type="button"
-            aria-pressed={heatOn}
-            onClick={() => {
-              setHeatOn((v) => !v);
-              setViab(false);
-              setPick(null);
-              setHighlight(new Set());
-            }}
+            aria-pressed={timeOn}
+            onClick={() => switchMode("time")}
             className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${
-              heatOn ? "border-orange-600 bg-orange-600 text-white" : "border-orange-500/40 bg-orange-50 text-orange-700 hover:bg-orange-100"
+              timeOn ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            {timeOn ? "Sair da linha do tempo" : "Linha do tempo"}
+          </button>
+          <button
+            type="button"
+            aria-pressed={heatOn}
+            onClick={() => switchMode("heat")}
+            className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${
+              heatOn
+                ? "border-orange-600 bg-orange-600 text-white"
+                : "border-orange-500/40 bg-orange-50 text-orange-700 hover:bg-orange-100"
             }`}
           >
             {heatOn ? "Sair do mapa de calor" : "Mapa de calor"}
@@ -99,12 +222,7 @@ export function MapPage() {
           <button
             type="button"
             aria-pressed={viab}
-            onClick={() => {
-              setHeatOn(false);
-              setViab((v) => !v);
-              setPick(null);
-              setHighlight(new Set());
-            }}
+            onClick={() => switchMode("viab")}
             className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${
               viab ? "border-brand-600 bg-brand-600 text-white" : "border-brand-500/40 bg-brand-50 text-brand-700 hover:bg-brand-100"
             }`}
@@ -120,7 +238,7 @@ export function MapPage() {
         </div>
       </div>
 
-      {data.customers.length === 0 && ctos.length === 0 ? (
+      {raw.customers.length === 0 && (raw.ctos ?? []).length === 0 ? (
         <Card>
           <p className="px-4 py-10 text-center text-sm text-slate-500">
             Nenhum cliente com localização. Importe a base de clientes (CSV com latitude e longitude) em{" "}
@@ -132,20 +250,132 @@ export function MapPage() {
         </Card>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-          <NetworkMap
-            data={data}
-            visible={visible}
-            focus={focus}
-            onNavigate={navigate}
-            className="h-[calc(100vh-260px)] min-h-[440px]"
-            showCtos={showCtos || viab}
-            highlight={highlight}
-            pick={viab ? pick : null}
-            onPick={viab ? (lat, lon) => setPick((p) => ({ lat, lon, radius_m: p?.radius_m ?? 300 })) : undefined}
-            heat={overlay}
-          />
+          <div className="min-w-0 space-y-3">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filtros do mapa">
+              <select
+                className={selectClass}
+                aria-label="Filtrar por OLT"
+                value={olt}
+                onChange={(e) => {
+                  setOlt(e.target.value);
+                  setPon("");
+                  setDistrict("");
+                }}
+              >
+                <option value="">Todas as OLTs</option>
+                {raw.olts.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                className={selectClass}
+                aria-label="Filtrar por PON"
+                value={pon}
+                onChange={(e) => setPon(e.target.value)}
+                disabled={!olt}
+              >
+                <option value="">{olt ? "Todas as PONs" : "PON (escolha a OLT)"}</option>
+                {pons.map((p) => (
+                  <option key={p} value={p}>
+                    PON {p}
+                  </option>
+                ))}
+              </select>
+              <select
+                className={selectClass}
+                aria-label="Filtrar por bairro"
+                value={district}
+                onChange={(e) => setDistrict(e.target.value)}
+              >
+                <option value="">Todos os bairros</option>
+                {districts.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+              {ticket && (
+                <span className="inline-flex items-center gap-2 rounded-full bg-red-50 px-3 py-1 text-sm text-red-800">
+                  Clientes do{" "}
+                  <Link to={`/alarms/${ticket}`} className="font-medium underline">
+                    chamado
+                  </Link>
+                  <button
+                    type="button"
+                    aria-label="Tirar o filtro do chamado"
+                    className="font-bold"
+                    onClick={() => {
+                      params.delete("chamado");
+                      setParams(params);
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              )}
+              {(olt || pon || district) && (
+                <button
+                  type="button"
+                  className="text-sm font-medium text-brand-600 hover:underline"
+                  onClick={() => {
+                    setOlt("");
+                    setPon("");
+                    setDistrict("");
+                  }}
+                >
+                  Limpar filtros
+                </button>
+              )}
+              {filtered !== raw && (
+                <span className="text-xs text-slate-500">
+                  mostrando {data.customers.length} de {raw.customers.length} clientes
+                </span>
+              )}
+            </div>
+            {ticket && data.customers.length === 0 && (
+              <p className="rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                Nenhum cliente sem serviço neste chamado agora (ele pode já ter sido resolvido).
+              </p>
+            )}
+            {timeOn && (
+              <TimelineBar
+                data={timeline.data}
+                events={events}
+                t={t}
+                onT={onT}
+                hours={hours}
+                onHours={setHours}
+                down={data.customers.filter((c) => c.state === "offline").length}
+              />
+            )}
+            <NetworkMap
+              fit={fit}
+              data={data}
+              visible={visible}
+              focus={focus}
+              onNavigate={navigate}
+              className="h-[calc(100vh-260px)] min-h-[440px]"
+              showCtos={showCtos || viab}
+              highlight={highlight}
+              pick={viab ? pick : null}
+              onPick={
+                viab
+                  ? (lat, lon) =>
+                      setPick((p) => ({
+                        lat,
+                        lon,
+                        radius_m: p?.radius_m ?? 300,
+                      }))
+                  : undefined
+              }
+              heat={overlay}
+            />
+          </div>
 
           <div className="space-y-4">
+            {timeOn && <TimelineEvents events={events} hours={hours} onPick={(x) => setT(Math.min(x, tlEnd))} />}
             {heatOn && (
               <HeatPanel
                 layer={heatLayer}

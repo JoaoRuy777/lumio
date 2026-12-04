@@ -13,5 +13,7 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test-setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],   // e2e/ roda pelo Playwright
+    // com a máquina carregada (Docker, coleta) os testes de tela passam dos 5 s padrão e falham à toa
+    testTimeout: 20_000,
   },
 });

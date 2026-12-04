@@ -48,13 +48,13 @@ describe("mapa de calor", () => {
     expect(within(first).getByText(/3,5 h sem serviço/)).toBeInTheDocument();
     expect(within(first).getByRole("link", { name: "ver CTO" })).toHaveAttribute("href", "/ctos?cto=cto-4");
 
-    await userEvent.selectOptions(screen.getByRole("combobox"), "30");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /Período/ }), "30");
     expect(await screen.findByText("23 quedas nos últimos 30 dias")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("radio", { name: "Sinal fraco" }));
     expect(await screen.findByText("3 clientes com sinal fraco")).toBeInTheDocument();
     expect(screen.getByText("-25,4 dBm")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).toBeNull(); // período só vale para quedas
+    expect(screen.queryByRole("combobox", { name: /Período/ })).toBeNull(); // período só vale para quedas
 
     await userEvent.click(screen.getByRole("radio", { name: "Ocupação das CTOs" }));
     expect(await screen.findByText("0 CTOs cheias")).toBeInTheDocument();
