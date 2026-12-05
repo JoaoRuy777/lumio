@@ -61,8 +61,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if app.state.redis:
             await app.state.redis.aclose()
 
+    # Telemetria nativa do FastAPI desligada: o runtime da Vercel liga o OpenTelemetry com
+    # uma versão incompatível, e cada requisição caía com 500 (get_logger() em _asgi.py).
     app = FastAPI(title="Lumio API", version="0.3.0", lifespan=lifespan,
-                  docs_url="/api/docs", openapi_url="/api/openapi.json")
+                  docs_url="/api/docs", openapi_url="/api/openapi.json",
+                  telemetry={"tracing": False, "metrics": False, "logs": False})
     app.add_middleware(SecurityHeaders)
     api = APIRouter(prefix="/api")
 
