@@ -110,14 +110,67 @@ async def test_viabilidade(client, net):
     assert (v["viable"], v["nearby"]) == (False, [])
 
 
+def osm(road, lat, lon, number=None, suburb="Fragata", city="Marília", uf="SP"):
+    address = {"road": road, "suburb": suburb, "city": city, "ISO3166-2-lvl4": f"BR-{uf}"}
+    if number:
+        address["house_number"] = number
+    return {"display_name": f"{road}, {city}", "lat": str(lat), "lon": str(lon), "address": address}
+
+
 async def test_busca_endereco(app, client, net):
+    from lumio_api.routers import ctos as ctos_router
+    ctos_router._cache.clear()
+    await setup_ctos(client, net)
+    calls = []
+
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.params["countrycodes"] == "br" and "Lumio" in request.headers["user-agent"]
-        return httpx.Response(200, json=[{"display_name": "Rua Paraná, Marília", "lat": "-22.21", "lon": "-49.94"}])
+        p = dict(request.url.params)
+        calls.append(p)
+        assert p["countrycodes"] == "br" and "Lumio" in request.headers["user-agent"]
+        if p["q"] == "Avenida Sampaio Vidal, 500":                    # "Av." por extenso
+            assert p["bounded"] == "1" and len(p["viewbox"].split(",")) == 4   # primeiro perto da rede
+            return httpx.Response(200, json=[osm("Avenida Sampaio Vidal", -22.21, -49.94),
+                                             osm("Avenida Sampaio Vidal", -22.211, -49.941),    # outro trecho: repetido
+                                             osm("Avenida Sampaio Vidal", -22.2105, -49.9405, number="500")])
+        return httpx.Response(200, json=[])
 
     app.state.geo_transport = httpx.MockTransport(handler)
-    assert await get(client, net, "/geocode", q="rua paraná marília") == [
-        {"label": "Rua Paraná, Marília", "lat": -22.21, "lon": -49.94}]
+    found = await get(client, net, "/geocode", q="Av. Sampaio Vidal, nº 500")
+    assert found == [
+        {"label": "Avenida Sampaio Vidal, 500 · Fragata · Marília/SP", "lat": -22.2105, "lon": -49.9405, "precise": True},
+        {"label": "Avenida Sampaio Vidal · Fragata · Marília/SP", "lat": -22.21, "lon": -49.94, "precise": False}]
+    n = len(calls)
+    await get(client, net, "/geocode", q="Av. Sampaio Vidal, nº 500")
+    assert len(calls) == n                                            # repetido: vem do cache
+
+    # nada perto da rede: tenta no Brasil todo, mas descarta o que fica longe (outro estado)
+    calls.clear()
+    assert await get(client, net, "/geocode", q="rua inexistente 1") == []
+    assert [c.get("bounded") for c in calls] == ["1", None]
+
+    def far(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("bounded"):
+            return httpx.Response(200, json=[])
+        return httpx.Response(200, json=[osm("Rua Nove de Julho", -3.47, -39.56, city="Itapipoca", uf="CE"),
+                                         osm("Rua Nove de Julho", -22.3, -49.7, city="Garça")])
+
+    app.state.geo_transport = httpx.MockTransport(far)
+    assert [g["label"] for g in await get(client, net, "/geocode", q="rua nove de julho")] == [
+        "Rua Nove de Julho · Fragata · Garça/SP"]
+    app.state.geo_transport = httpx.MockTransport(handler)
+
+    # CEP: ViaCEP dá a rua e a cidade, o número digitado é mantido
+    def cep_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "viacep.com.br":
+            assert request.url.path == "/ws/17500022/json/"
+            return httpx.Response(200, json={"logradouro": "Rua Paraná", "localidade": "Marília", "uf": "SP"})
+        assert request.url.params["q"] == "Rua Paraná, 120, Marília, SP"
+        return httpx.Response(200, json=[osm("Rua Paraná", -22.2, -49.9)])
+
+    app.state.geo_transport = httpx.MockTransport(cep_handler)
+    [r] = await get(client, net, "/geocode", q="17500-022, 120")
+    assert (r["label"], r["precise"]) == ("Rua Paraná · Fragata · Marília/SP", False)
+
     app.state.geo_transport = httpx.MockTransport(lambda r: httpx.Response(503))
     assert (await client.get("/api/geocode", headers=net["headers"], params={"q": "rua x"})).status_code == 503
 

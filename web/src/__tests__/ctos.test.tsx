@@ -128,7 +128,16 @@ describe("CTOs", () => {
     // o mapa guarda o ponto; aqui, um estado simples faz esse papel
     function Harness() {
       const [pick, setPick] = useState<PickPoint>({ lat: -22.21, lon: -49.94, radius_m: 300 });
-      return <ViabilityPanel pick={pick} onPick={setPick} onHighlight={highlight} onFocus={vi.fn()} />;
+      return (
+        <ViabilityPanel
+          pick={pick}
+          radius={pick.radius_m}
+          onPick={setPick}
+          onRadius={(r) => setPick((p) => ({ ...p, radius_m: r }))}
+          onHighlight={highlight}
+          onFocus={vi.fn()}
+        />
+      );
     }
     renderWithQuery(<Harness />);
     expect(await screen.findByText("Viável")).toBeInTheDocument();
@@ -142,14 +151,57 @@ describe("CTOs", () => {
     expect(screen.getByText(/Nenhuma CTO até 150 m\. A mais próxima com porta livre fica a 210 m/)).toBeInTheDocument();
   });
 
-  it("viabilidade: busca o endereço e escolhe o ponto", async () => {
+  it("viabilidade: busca o endereço, já marca o melhor e deixa trocar pelos outros", async () => {
     mockApi({
-      "GET /geocode": () => ({ json: [{ label: "Rua Paraná, 1200, Marília", lat: -22.2, lon: -49.9 }] }),
+      "GET /geocode": () => ({
+        json: [
+          { label: "Rua Paraná · Fragata · Marília/SP", lat: -22.2, lon: -49.9, precise: false },
+          { label: "Rua Paraná · Banzato · Marília/SP", lat: -22.3, lon: -49.8, precise: false },
+        ],
+      }),
+      "GET /viability": () => ({ json: { lat: -22.2, lon: -49.9, radius_m: 300, viable: false, best: null, nearby: [] } }),
     });
     const onPick = vi.fn();
-    renderWithQuery(<ViabilityPanel pick={null} onPick={onPick} onHighlight={vi.fn()} onFocus={vi.fn()} />);
-    await userEvent.type(screen.getByLabelText("Endereço para a viabilidade"), "rua paraná 1200");
+    function Harness() {
+      const [pick, setPick] = useState<PickPoint | null>(null);
+      return (
+        <ViabilityPanel
+          pick={pick}
+          radius={300}
+          onPick={(p) => {
+            onPick(p);
+            setPick(p);
+          }}
+          onRadius={vi.fn()}
+          onHighlight={vi.fn()}
+          onFocus={vi.fn()}
+        />
+      );
+    }
+    renderWithQuery(<Harness />);
+    await userEvent.type(screen.getByLabelText("Endereço para a viabilidade"), "R. Paraná 1200");
     await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
     await vi.waitFor(() => expect(onPick).toHaveBeenCalledWith({ lat: -22.2, lon: -49.9, radius_m: 300 }));
+    expect(screen.getByText("Rua Paraná · Fragata · Marília/SP")).toBeInTheDocument();
+    expect(screen.getByText(/O mapa não tem esse número/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Não é esse? Ver outros 1" }));
+    await userEvent.click(within(screen.getByRole("list", { name: "Outros endereços encontrados" })).getByRole("button"));
+    expect(onPick).toHaveBeenLastCalledWith({ lat: -22.3, lon: -49.8, radius_m: 300 });
+    expect(screen.getByText("Rua Paraná · Banzato · Marília/SP")).toBeInTheDocument();
+  });
+
+  it("viabilidade: endereço não encontrado e busca fora do ar", async () => {
+    let down = false;
+    mockApi({
+      "GET /geocode": () => (down ? { status: 503, json: { detail: "busca de endereço fora do ar; clique no mapa" } } : { json: [] }),
+    });
+    renderWithQuery(<ViabilityPanel pick={null} radius={300} onPick={vi.fn()} onRadius={vi.fn()} onHighlight={vi.fn()} onFocus={vi.fn()} />);
+    await userEvent.type(screen.getByLabelText("Endereço para a viabilidade"), "rua que não existe");
+    await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
+    expect(await screen.findByText(/Endereço não encontrado/)).toBeInTheDocument();
+    down = true;
+    await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("busca de endereço fora do ar");
   });
 });

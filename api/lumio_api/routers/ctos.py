@@ -6,7 +6,10 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import re
+import time
 import unicodedata
+from collections import OrderedDict
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -105,6 +108,7 @@ class GeoResult(BaseModel):
     label: str
     lat: float
     lon: float
+    precise: bool = False        # achou o número da casa (senão o ponto é a rua/bairro)
 
 
 class CtoImportIn(BaseModel):
@@ -354,23 +358,118 @@ async def viability(
 
 
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
+VIACEP = "https://viacep.com.br/ws/{cep}/json/"
+UA = {"User-Agent": "Lumio/0.3 (monitoramento de redes GPON)"}
+REGION_MARGIN = 0.05            # ~5 km em volta da rede do provedor
+FAR_DEG = 0.9                   # ~100 km: além disso, não é endereço de cliente deste provedor
+
+# abreviações comuns em endereço (o OpenStreetMap só conhece o nome por extenso)
+ABBREV = [(re.compile(rf"(?<![\w]){a}\.?(?=\s)", re.I), full) for a, full in [
+    (r"av", "Avenida"), (r"r", "Rua"), (r"al", "Alameda"), (r"tv|trav", "Travessa"), (r"p[cç]a?", "Praça"),
+    (r"rod", "Rodovia"), (r"est", "Estrada"), (r"dr", "Doutor"), (r"prof", "Professor"), (r"cel", "Coronel"),
+    (r"pres", "Presidente"), (r"gal|gen", "General"), (r"sta", "Santa"), (r"sto", "Santo"), (r"jd", "Jardim"),
+    (r"vl", "Vila"), (r"pq", "Parque")]]
+NUMBER_MARK = re.compile(r"\b(n[º°o]\.?|n[uú]mero)\s*", re.I)
+CEP = re.compile(r"\b(\d{5})-?(\d{3})\b")
+HOUSE = re.compile(r"(?<![\d-])(\d{1,5})(?![\d-])")
+_cache: OrderedDict[tuple, tuple[float, list[GeoResult]]] = OrderedDict()   # o Nominatim pede cache
+CACHE_TTL_S, CACHE_MAX = 86_400, 500
+
+
+def normalize_address(q: str) -> str:
+    q = NUMBER_MARK.sub("", " ".join(q.split()))
+    for rx, full in ABBREV:
+        q = rx.sub(full, q)
+    return q
+
+
+def _label(r: dict) -> tuple[str, bool]:
+    a = r.get("address") or {}
+    road = a.get("road") or a.get("pedestrian") or a.get("square")
+    if not road:
+        return r.get("display_name", ""), False
+    street = f"{road}, {a['house_number']}" if a.get("house_number") else road
+    district = a.get("suburb") or a.get("neighbourhood") or a.get("city_district") or a.get("quarter")
+    city = a.get("city") or a.get("town") or a.get("village") or a.get("municipality")
+    uf = (a.get("ISO3166-2-lvl4") or "").removeprefix("BR-")
+    place = f"{city}/{uf}" if city and uf else city or uf
+    return " · ".join(x for x in (street, district, place) if x), bool(a.get("house_number"))
+
+
+async def _region(db: asyncpg.Connection) -> tuple[tuple[float, float, float, float] | None, str | None]:
+    """Onde fica a rede do provedor (CTOs e clientes) e a cidade mais comum dos clientes."""
+    box = await db.fetchrow(
+        "SELECT min(lat) a, max(lat) b, min(lon) c, max(lon) d FROM "
+        "(SELECT lat, lon FROM ctos UNION ALL SELECT lat, lon FROM customers WHERE lat IS NOT NULL) x")
+    city = await db.fetchval("SELECT city FROM customers WHERE city IS NOT NULL AND city <> '' "
+                             "GROUP BY city ORDER BY count(*) DESC LIMIT 1")
+    if box["a"] is None:
+        return None, city
+    m = REGION_MARGIN
+    return (box["c"] - m, box["b"] + m, box["d"] + m, box["a"] - m), city    # viewbox: oeste, norte, leste, sul
 
 
 @router.get("/geocode", response_model=list[GeoResult], summary="Procura um endereço (OpenStreetMap) para a viabilidade")
 async def geocode(
-    user: User, request: Request,
-    q: Annotated[str, Query(min_length=3, max_length=200)],
+    user: User, db: TenantDb, request: Request,
+    q: Annotated[str, Query(min_length=3, max_length=200, description="endereço ou CEP")],
 ) -> list[GeoResult]:
+    """Procura primeiro perto da rede do provedor (e na cidade dos clientes), depois no Brasil.
+    Aceita abreviações (Av., R., Pça.) e CEP (pelo ViaCEP, mantendo o número digitado)."""
     transport = getattr(request.app.state, "geo_transport", None)      # testes: serviço falso
+    region, city = await _region(db)
+    text = normalize_address(q)
+    key = (region, city, text.lower())
+    hit = _cache.get(key)
+    if hit and time.monotonic() - hit[0] < CACHE_TTL_S:
+        return hit[1]
     try:
-        async with httpx.AsyncClient(timeout=8, transport=transport,
-                                     headers={"User-Agent": "Lumio/0.3 (monitoramento de redes GPON)"}) as http:
-            resp = await http.get(NOMINATIM, params={"q": q, "format": "jsonv2", "countrycodes": "br", "limit": 5,
-                                                     "accept-language": "pt-BR"})
-    except httpx.HTTPError as e:
+        async with httpx.AsyncClient(timeout=8, transport=transport, headers=UA) as http:
+            if m := CEP.search(text):
+                number = HOUSE.search(CEP.sub(" ", text))
+                resp = await http.get(VIACEP.format(cep=m.group(1) + m.group(2)))
+                cep = resp.json() if resp.status_code == 200 else {}
+                if not cep or cep.get("erro"):
+                    return []
+                parts = [cep.get("logradouro"), number and number.group(1), cep.get("localidade"), cep.get("uf")]
+                text = ", ".join(x for x in parts if x)
+
+            async def search(query: str, bounded: bool) -> list[dict]:
+                params = {"q": query, "format": "jsonv2", "countrycodes": "br", "limit": 8, "addressdetails": 1,
+                          "accept-language": "pt-BR"}
+                if region:
+                    params["viewbox"] = ",".join(f"{v:.5f}" for v in region)
+                    if bounded:
+                        params["bounded"] = 1
+                r = await http.get(NOMINATIM, params=params)
+                if r.status_code != 200:
+                    raise httpx.HTTPStatusError(str(r.status_code), request=r.request, response=r)
+                return r.json()
+
+            rows = await search(text, bounded=True) if region else []
+            if not rows and city and city.lower() not in text.lower():
+                rows = await search(f"{text}, {city}", bounded=False)
+            if not rows:
+                rows = await search(text, bounded=False)
+                if region:                      # no Brasil todo: só o que fica a até ~100 km da rede
+                    w, n, e, so = region
+                    clat, clon = (n + so) / 2, (w + e) / 2
+                    rows = [r for r in rows if abs(float(r["lat"]) - clat) < FAR_DEG and abs(float(r["lon"]) - clon) < FAR_DEG]
+    except (httpx.HTTPError, ValueError) as e:
         log.warning("geocodificação falhou: %s", type(e).__name__)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "busca de endereço fora do ar; clique no mapa")
-    if resp.status_code != 200:
-        log.warning("geocodificação: %s", resp.status_code)
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "busca de endereço fora do ar; clique no mapa")
-    return [GeoResult(label=r.get("display_name", ""), lat=float(r["lat"]), lon=float(r["lon"])) for r in resp.json()]
+
+    out: list[GeoResult] = []
+    seen: set[str] = set()
+    for r in rows:
+        label, precise = _label(r)
+        if label in seen:                       # trechos da mesma rua vêm repetidos
+            continue
+        seen.add(label)
+        out.append(GeoResult(label=label, lat=float(r["lat"]), lon=float(r["lon"]), precise=precise))
+    out.sort(key=lambda g: not g.precise)       # com o número primeiro (sort estável mantém a ordem do resto)
+    out = out[:5]
+    _cache[key] = (time.monotonic(), out)
+    while len(_cache) > CACHE_MAX:
+        _cache.popitem(last=False)
+    return out

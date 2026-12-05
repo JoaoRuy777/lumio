@@ -53,6 +53,7 @@ export function MapPage() {
   const [district, setDistrict] = useState("");
   // viabilidade: ponto escolhido (clique ou endereço) e CTOs em destaque
   const [pick, setPick] = useState<PickPoint | null>(null);
+  const [radius, setRadius] = useState(300);
   const [highlight, setHighlight] = useState<Set<string>>(() => new Set());
   const {
     data: raw,
@@ -372,11 +373,7 @@ export function MapPage() {
               onPick={
                 viab
                   ? (lat, lon) =>
-                      setPick((p) => ({
-                        lat,
-                        lon,
-                        radius_m: p?.radius_m ?? 300,
-                      }))
+                      setPick({ lat, lon, radius_m: radius })
                   : undefined
               }
               heat={overlay}
@@ -399,9 +396,14 @@ export function MapPage() {
             {viab && (
               <ViabilityPanel
                 pick={pick}
+                radius={radius}
                 onPick={(p) => {
                   setPick(p);
                   setFocus({ lat: p.lat, lon: p.lon, key: Date.now() });
+                }}
+                onRadius={(r) => {
+                  setRadius(r);
+                  setPick((p) => p && { ...p, radius_m: r });
                 }}
                 onHighlight={setHighlight}
                 onFocus={(lat, lon) => setFocus({ lat, lon, key: Date.now() })}

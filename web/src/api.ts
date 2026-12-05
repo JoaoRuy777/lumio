@@ -628,6 +628,8 @@ export interface GeoResult {
   label: string;
   lat: number;
   lon: number;
+  /** achou o número da casa (senão o ponto é a rua) */
+  precise?: boolean;
 }
 
 export interface CtoImportResult {
