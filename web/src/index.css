@@ -18,6 +18,10 @@
   --color-logo-spark: #0b7f72;
   /* fundo de cartões, tabelas e campos */
   --color-surface: #ffffff;
+  /* menu lateral e lado da marca na tela de entrada */
+  --color-side: #0b1220;
+  --color-side-text: #c9d2de;
+  --color-side-muted: #8a96a8;
 }
 
 /*
@@ -28,18 +32,22 @@
  */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --color-surface: #111827;
+  /* grafite neutro (sem puxar para o azul) */
+  --color-surface: #18181b;
+  --color-side: #0a0a0c;
+  --color-side-text: #d4d4d8;
+  --color-side-muted: #a1a1aa;
 
-  --color-slate-50: #0b1120;
-  --color-slate-100: #1a2336;
-  --color-slate-200: #263147;
-  --color-slate-300: #354259;
-  --color-slate-400: #64728a;
-  --color-slate-500: #8e9aae;
-  --color-slate-600: #a6b0c2;
-  --color-slate-700: #c4ccd8;
-  --color-slate-800: #dde3ec;
-  --color-slate-900: #f1f4f8;
+  --color-slate-50: #0e0e10;
+  --color-slate-100: #212124;
+  --color-slate-200: #2c2c30;
+  --color-slate-300: #3f3f46;
+  --color-slate-400: #67676f;
+  --color-slate-500: #8e8e97;
+  --color-slate-600: #a8a8b0;
+  --color-slate-700: #c8c8cf;
+  --color-slate-800: #e4e4e7;
+  --color-slate-900: #f4f4f5;
 
   --color-brand-50: #0f2a29;
   --color-brand-100: #134e4a;

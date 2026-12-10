@@ -62,7 +62,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
   return (
     <main className="grid min-h-screen lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
       <section
-        className="relative hidden overflow-hidden border-r border-white/10 bg-[#0b1220] px-12 py-12 text-white lg:flex lg:flex-col"
+        className="relative hidden overflow-hidden border-r border-white/10 bg-side px-12 py-12 text-white lg:flex lg:flex-col"
         aria-label="Sobre a Lumio"
       >
         <Logo size={40} onDark />
@@ -89,7 +89,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
                 </span>
                 <div>
                   <p className="font-semibold">{b.title}</p>
-                  <p className="text-sm text-[#a6b0c2]">{b.text}</p>
+                  <p className="text-sm text-side-text">{b.text}</p>
                 </div>
               </li>
             ))}

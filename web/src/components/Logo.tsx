@@ -42,7 +42,7 @@ export function Logo({ size = 32, onDark = false, subtitle }: { size?: number; o
         >
           Lumio
         </span>
-        {subtitle && <span className={`text-xs ${onDark ? "text-[#8a96a8]" : "text-slate-500"}`}>{subtitle}</span>}
+        {subtitle && <span className={`text-xs ${onDark ? "text-side-muted" : "text-slate-500"}`}>{subtitle}</span>}
       </span>
     </span>
   );
