@@ -106,6 +106,7 @@ services:
     build: ./worker
     command: ["python", "-m", "lumio_worker", "notify"]
     environment:
+      REDIS_URL: redis://redis:6379/0
       DATABASE_URL: postgresql://lumio_system:${LUMIO_SYSTEM_DB_PASSWORD:-lumio-system-dev}@postgres:5432/${POSTGRES_DB:-lumio}
       LUMIO_SECRET_KEY: ${LUMIO_SECRET_KEY:-FzmoxWgkS_PkkB-SvoKahxsim_yz5CR0b6dZxP03CYU=}
       LUMIO_PUBLIC_URL: ${LUMIO_PUBLIC_URL:-http://localhost:3000}

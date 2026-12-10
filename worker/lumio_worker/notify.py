@@ -1,4 +1,4 @@
-"""Notificador: envia por e-mail e webhook as entregas da fila `notifications`.
+"""Notificador: envia por e-mail, webhook e Telegram as entregas da fila `notifications`.
 
     python -m lumio_worker notify
 
@@ -108,6 +108,11 @@ def human_duration(seconds: float) -> str:
     return f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d} min"
 
 
+def where_of(n) -> str:
+    return " · ".join(x for x in (n["olt_name"], n["pon"] and f"PON {n['pon']}",
+                                  n["onu_index"] is not None and f"ONU {n['onu_index']}") if x)
+
+
 def describe(n: asyncpg.Record) -> tuple[str, str, dict]:
     """Assunto, texto e payload JSON de uma entrega."""
     if n["event"] == "test":
@@ -116,8 +121,7 @@ def describe(n: asyncpg.Record) -> tuple[str, str, dict]:
         return "[Lumio] Teste de notificação", text, {"event": "test", "channel": n["channel_name"], "message": text}
 
     kind = KIND_LABEL.get(n["kind"], n["kind"])
-    where = " · ".join(x for x in (n["olt_name"], n["pon"] and f"PON {n['pon']}",
-                                   n["onu_index"] is not None and f"ONU {n['onu_index']}") if x)
+    where = where_of(n)
     details = json.loads(n["details"]) if isinstance(n["details"], str) else (n["details"] or {})
     started = n["event_ts"].astimezone(timezone(timedelta(hours=-3))).strftime("%d/%m/%Y %H:%M:%S")
     lines = [f"{kind} em {where}", f"Severidade: {SEVERITY_LABEL[n['severity']].lower()}", f"Início: {started} (horário de Brasília)"]
@@ -290,7 +294,10 @@ DUE_SQL = """
 """
 
 DETAIL_SQL = """
-    SELECT n.id, n.event, n.attempts, n.alarm_id, c.name AS channel_name, c.type, c.target, c.secret_enc,
+    SELECT n.id, n.event, n.attempts, n.alarm_id, n.channel_id, c.name AS channel_name, c.type, c.target, c.secret_enc,
+           a.work_closed_at, ua.name AS assigned_to_name,
+           (SELECT o2.external_id FROM notifications o2 WHERE o2.channel_id = n.channel_id AND o2.alarm_id = n.alarm_id
+             AND o2.event = 'opened' AND o2.external_id IS NOT NULL LIMIT 1) AS opened_message_id,
            t.name AS tenant_name, a.kind, a.severity, a.status AS status_alarm, a.parent_id, a.details,
            a.created_at AS alarm_created_at,
            a.event_ts, a.cleared_at, o.name AS olt_name, p.name AS pon, u.onu_index, u.serial AS onu_serial,
@@ -307,6 +314,7 @@ DETAIL_SQL = """
     LEFT JOIN pon_ports p ON p.id = a.pon_id
     LEFT JOIN onus u ON u.id = a.onu_id
     LEFT JOIN customers cu ON cu.tenant_id = u.tenant_id AND cu.onu_serial = u.serial
+    LEFT JOIN users ua ON ua.id = a.assigned_to
     WHERE n.id = $1
 """
 
@@ -314,7 +322,7 @@ DETAIL_SQL = """
 class Notifier:
     def __init__(self, pool: asyncpg.Pool, secret_key: str, smtp: SmtpConfig, *, public_url: str = "",
                  allow_private: bool = False, http: httpx.AsyncClient | None = None, poll_s: float = 2.0,
-                 whatsapp_api_url: str | None = None):
+                 whatsapp_api_url: str | None = None, telegram_api_url: str | None = None, redis=None):
         self.pool = pool
         self.fernet = Fernet(secret_key.encode())
         self.smtp = smtp
@@ -328,6 +336,9 @@ class Notifier:
         self._next_escalation = 0.0
         from .whatsapp import GRAPH_URL, WhatsAppSender
         self.whatsapp = WhatsAppSender(pool, self.fernet, self.http, api_url=whatsapp_api_url or GRAPH_URL)
+        from .telegram import API_URL, Telegram
+        self.telegram = Telegram(pool, self.fernet, self.http, public_url=self.public_url,
+                                 api_url=telegram_api_url or API_URL, redis=redis)
 
     async def recover(self) -> None:
         """Entregas que ficaram 'sending' (o processo caiu no meio) voltam para a fila."""
@@ -355,7 +366,8 @@ class Notifier:
         resets = await self.pool.fetch(RESET_DUE_SQL, BATCH)
         await asyncio.gather(*(self._send_reset(r) for r in resets))
         whatsapp = await self.whatsapp.send_due()
-        return len(ids) + len(resets) + whatsapp
+        telegram = await self.telegram.poll()          # /start no grupo e botão "Assumir"
+        return len(ids) + len(resets) + whatsapp + telegram
 
     async def _send_reset(self, r: asyncpg.Record) -> None:
         """E-mail de "esqueci minha senha". Enviado, a cópia cifrada do token é apagada."""
@@ -404,8 +416,16 @@ class Notifier:
             text += f"\n\nPainel: {self.public_url}/alarms"
             payload["url"] = f"{self.public_url}/alarms"
         payload["delivery_id"] = str(n["id"])
+        external_id = None
         try:
-            if n["type"] == "email":
+            if n["type"] == "telegram":
+                from .telegram import TelegramError
+                kind = KIND_LABEL.get(n["kind"], n["kind"]) if n["kind"] else ""
+                try:
+                    external_id = await self.telegram.send(n, kind, where_of(n) if n["kind"] else "", text)
+                except TelegramError as e:
+                    raise (DeliveryError(str(e)) if e.retry else PermanentError(str(e))) from None
+            elif n["type"] == "email":
                 await self._email(n["target"], subject, text, html_email(n, subject, text, payload.get("url", "")))
             else:
                 secret = self.fernet.decrypt(n["secret_enc"].encode()).decode()
@@ -422,7 +442,8 @@ class Notifier:
                 log.warning("entrega %s falhou (tentativa %d): %s", n["id"], n["attempts"], e)
         else:
             await self.pool.execute(
-                "UPDATE notifications SET status = 'sent', sent_at = now(), last_error = NULL WHERE id = $1", n["id"])
+                "UPDATE notifications SET status = 'sent', sent_at = now(), last_error = NULL, external_id = $2 "
+                "WHERE id = $1", n["id"], external_id)
             self.sent += 1
             log.info("enviado %s por %s: %s", n["event"], n["type"], subject)
 

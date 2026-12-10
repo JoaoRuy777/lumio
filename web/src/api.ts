@@ -17,6 +17,22 @@ export interface Me {
   olts: PlanUsage;
   /** Painel do ACS TR-069 do provedor; null = botão "Abrir no ACS" escondido. */
   acs_url?: string | null;
+  /** Telegram vinculado (quem é no Telegram); null = não vinculado. */
+  telegram_name?: string | null;
+  /** Bot do Telegram do provedor; null = o provedor não tem canal do Telegram. */
+  telegram_bot?: string | null;
+}
+
+export interface TelegramLink {
+  code: string;
+  expires_at: string;
+  bot: string;
+  url: string;
+}
+
+/** Link que abre o Telegram para adicionar o bot a um grupo, já com o código que liga o grupo ao canal. */
+export function telegramGroupLink(bot: string, code: string): string {
+  return `https://t.me/${bot}?startgroup=${code}`;
 }
 
 /** Link que abre a ONU no ACS TR-069 (o ACS acha o equipamento pelo serial, em qualquer formato). */
@@ -368,7 +384,7 @@ export function query(params: Record<string, string | number | boolean | string[
 
 // ------------------------------------------------------------------ notificações e relatórios (sprint 5)
 
-export type ChannelType = "email" | "webhook";
+export type ChannelType = "email" | "webhook" | "telegram";
 
 export interface Delivery {
   id: string;
@@ -392,6 +408,12 @@ export interface Channel {
   enabled: boolean;
   created_at: string;
   last_delivery: Delivery | null;
+  /** Telegram: @usuario do bot (sem @). */
+  telegram_bot?: string | null;
+  /** Telegram: nome do grupo ligado; null = ainda sem grupo. */
+  telegram_chat_title?: string | null;
+  /** Telegram: código do link "adicionar ao grupo" (só para admin, enquanto não há grupo). */
+  telegram_connect_code?: string | null;
 }
 
 export interface ChannelCreated {

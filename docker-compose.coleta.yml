@@ -54,6 +54,7 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "lumio_worker", "notify"]
     environment:
+      REDIS_URL: ${REDIS_URL}             # painel atualiza na hora quando assumem pelo Telegram
       DATABASE_URL: ${LUMIO_SYSTEM_DATABASE_URL:?rode scripts/neon_setup.py}
       LUMIO_SECRET_KEY: ${LUMIO_SECRET_KEY:?rode scripts/neon_setup.py}
       LUMIO_PUBLIC_URL: ${LUMIO_API_URL}

@@ -5,8 +5,11 @@ import re
 import secrets
 import unicodedata
 
+from datetime import datetime
+
 import asyncpg
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
+from pydantic import BaseModel
 
 from ..audit import audit, client_ip
 from ..db import system_tx, tenant_tx
@@ -74,14 +77,53 @@ async def login(body: LoginIn, request: Request) -> TokenOut:
 @router.get("/me", response_model=MeOut)
 async def me(user: User, db: TenantDb) -> MeOut:
     row = await db.fetchrow(
-        "SELECT u.email, u.name, u.role, t.name AS tenant_name, t.olt_limit, t.acs_url, "
-        "       (SELECT count(*) FROM olts) AS olts_used "
+        "SELECT u.email, u.name, u.role, t.name AS tenant_name, t.olt_limit, t.acs_url, u.telegram_name, "
+        "       (SELECT count(*) FROM olts) AS olts_used, "
+        "       (SELECT telegram_bot FROM notification_channels WHERE type = 'telegram' AND enabled "
+        "         ORDER BY created_at LIMIT 1) AS telegram_bot "
         "FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = $1", user.user_id)
     if row is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "usuário não existe mais")
     return MeOut(user_id=user.user_id, email=row["email"], name=row["name"], role=row["role"],
                  tenant_id=user.tenant_id, tenant_name=row["tenant_name"],
-                 olts=PlanUsage(used=row["olts_used"], limit=row["olt_limit"]), acs_url=row["acs_url"])
+                 olts=PlanUsage(used=row["olts_used"], limit=row["olt_limit"]), acs_url=row["acs_url"],
+                 telegram_name=row["telegram_name"], telegram_bot=row["telegram_bot"])
+
+
+# ------------------------------------------------------------------ Telegram
+
+class TelegramLinkOut(BaseModel):
+    code: str
+    expires_at: datetime
+    bot: str
+    url: str                    # abre o bot no Telegram já com o código (/start <código>)
+
+
+@router.post("/telegram-link", response_model=TelegramLinkOut,
+             summary="Código para vincular o seu Telegram (vale 15 min): mande ao bot do provedor")
+async def telegram_link(user: User, db: TenantDb) -> TelegramLinkOut:
+    bot = await db.fetchval("SELECT telegram_bot FROM notification_channels WHERE type = 'telegram' AND enabled "
+                            "ORDER BY created_at LIMIT 1")
+    if not bot:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "o provedor ainda não tem um bot do Telegram: o administrador cria em Notificações")
+    code = "u" + secrets.token_urlsafe(12).replace("-", "").replace("_", "")[:14]
+    expires = await db.fetchval(
+        "UPDATE users SET telegram_link_code = $2, telegram_link_expires = now() + interval '15 minutes' "
+        "WHERE id = $1 RETURNING telegram_link_expires", user.user_id, code)
+    return TelegramLinkOut(code=code, expires_at=expires, bot=bot, url=f"https://t.me/{bot}?start={code}")
+
+
+@router.delete("/telegram-link", status_code=status.HTTP_204_NO_CONTENT, summary="Desvincula o seu Telegram")
+async def telegram_unlink(user: User, db: TenantDb, request: Request) -> Response:
+    name = await db.fetchval(
+        "UPDATE users u SET telegram_user_id = NULL, telegram_name = NULL, telegram_link_code = NULL, "
+        "telegram_link_expires = NULL FROM users old WHERE u.id = $1 AND old.id = u.id RETURNING old.telegram_name",
+        user.user_id)
+    if name:
+        await audit(db, user.tenant_id, user.user_id, "user.telegram_unlink", request=request, target_type="user",
+                    target_id=user.user_id, details={"telegram": name})
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ------------------------------------------------------------------ senha

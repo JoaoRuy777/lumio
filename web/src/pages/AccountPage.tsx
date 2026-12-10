@@ -4,6 +4,7 @@ import { Button, Card, Field, inputClass } from "../components/ui";
 import { roleLabel } from "./UsersPage";
 import { StatusPageSettings } from "../components/StatusPageSettings";
 import { AcsSettings } from "../components/AcsSettings";
+import { TelegramAccount } from "../components/TelegramAccount";
 
 export function AccountPage({ me }: { me: Me }) {
   const [form, setForm] = useState({ current: "", next: "", confirm: "" });
@@ -93,6 +94,7 @@ export function AccountPage({ me }: { me: Me }) {
           </Button>
         </form>
       </Card>
+      <TelegramAccount me={me} />
       {me.role === "admin" && <StatusPageSettings />}
       {me.role === "admin" && <AcsSettings />}
     </div>

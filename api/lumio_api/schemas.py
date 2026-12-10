@@ -75,6 +75,8 @@ class MeOut(BaseModel):
     tenant_name: str
     olts: PlanUsage
     acs_url: str | None = None      # painel do ACS TR-069 (botão "Abrir no ACS"); None = sem integração
+    telegram_name: str | None = None    # Telegram vinculado (para assumir alarmes pelo botão)
+    telegram_bot: str | None = None     # bot do provedor (canal do Telegram), se houver
 
 # ------------------------------------------------------------------ OLTs
 

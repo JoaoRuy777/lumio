@@ -37,6 +37,11 @@ const variants: Record<Variant, string> = {
   danger: "border border-red-200 bg-surface text-red-700 hover:bg-red-50",
 };
 
+/** Visual de botão para links (<a>). */
+export function buttonClass(variant: Variant = "primary", className = ""): string {
+  return `inline-block rounded-md px-3 py-2 text-sm font-medium transition-colors ${variants[variant]} ${className}`;
+}
+
 export function Button({
   variant = "primary",
   className = "",

@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EscalationRules } from "../components/EscalationRules";
 import { Fragment, useState, type FormEvent } from "react";
-import { api, ApiError, type Channel, type ChannelCreated, type ChannelType, type Delivery, type Me, type Severity } from "../api";
-import { Button, Card, EmptyState, Field, inputClass, Loading, SeverityIcon, td, th } from "../components/ui";
+import { api, ApiError, telegramGroupLink, type Channel, type ChannelCreated, type ChannelType, type Delivery, type Me, type Severity } from "../api";
+import { Button, buttonClass, Card, EmptyState, Field, inputClass, Loading, SeverityIcon, td, th } from "../components/ui";
 import { ago, dateTime, kindLabel, severityLabel } from "../format";
 
 const SEVERITIES: Severity[] = ["critical", "major", "minor", "warning"];
+
+const typeLabel: Record<ChannelType, string> = { email: "e-mail", webhook: "webhook", telegram: "Telegram" };
 
 const deliveryLabel: Record<Delivery["status"], [string, string]> = {
   pending: ["Na fila", "text-slate-600"],
@@ -37,9 +39,11 @@ function ChannelForm({ onCreated, onCancel }: { onCreated: (c: ChannelCreated) =
     name: "",
     type: "email" as ChannelType,
     target: "",
+    bot_token: "",
     min_severity: "major" as Severity,
     notify_clear: true,
   });
+  const telegram = form.type === "telegram";
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -48,7 +52,9 @@ function ChannelForm({ onCreated, onCancel }: { onCreated: (c: ChannelCreated) =
     setSaving(true);
     setError(null);
     try {
-      onCreated(await api<ChannelCreated>("/notification-channels", { method: "POST", body: form }));
+      const { bot_token, target, ...rest } = form;
+      const body = telegram ? { ...rest, bot_token: bot_token.trim() } : { ...rest, target };
+      onCreated(await api<ChannelCreated>("/notification-channels", { method: "POST", body }));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "não foi possível salvar");
     } finally {
@@ -65,33 +71,61 @@ function ChannelForm({ onCreated, onCancel }: { onCreated: (c: ChannelCreated) =
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
             required
-            placeholder="NOC por e-mail"
+            placeholder={telegram ? "Grupo do NOC no Telegram" : "NOC por e-mail"}
           />
         </Field>
         <Field label="Tipo">
           <select
             className={inputClass}
             value={form.type}
-            onChange={(e) => setForm({ ...form, type: e.target.value as ChannelType, target: "" })}
+            onChange={(e) => setForm({ ...form, type: e.target.value as ChannelType, target: "", bot_token: "" })}
           >
             <option value="email">E-mail</option>
+            <option value="telegram">Telegram</option>
             <option value="webhook">Webhook</option>
           </select>
         </Field>
-        <Field
-          label={form.type === "email" ? "E-mail" : "URL do webhook"}
-          hint={form.type === "webhook" ? "recebe um POST JSON assinado (HMAC-SHA256)" : undefined}
-        >
-          <input
-            className={inputClass}
-            type={form.type === "email" ? "email" : "url"}
-            value={form.target}
-            onChange={(e) => setForm({ ...form, target: e.target.value })}
-            required
-            placeholder={form.type === "email" ? "noc@provedor.com.br" : "https://..."}
-          />
-        </Field>
+        {telegram ? (
+          <Field label="Token do bot" hint="o @BotFather manda ao criar o bot">
+            <input
+              className={`${inputClass} font-mono`}
+              value={form.bot_token}
+              onChange={(e) => setForm({ ...form, bot_token: e.target.value })}
+              required
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="123456789:AAH…"
+            />
+          </Field>
+        ) : (
+          <Field
+            label={form.type === "email" ? "E-mail" : "URL do webhook"}
+            hint={form.type === "webhook" ? "recebe um POST JSON assinado (HMAC-SHA256)" : undefined}
+          >
+            <input
+              className={inputClass}
+              type={form.type === "email" ? "email" : "url"}
+              value={form.target}
+              onChange={(e) => setForm({ ...form, target: e.target.value })}
+              required
+              placeholder={form.type === "email" ? "noc@provedor.com.br" : "https://..."}
+            />
+          </Field>
+        )}
       </div>
+      {telegram && (
+        <ol className="list-decimal space-y-1 rounded-md bg-sky-50 py-3 pr-3 pl-8 text-sm text-sky-800">
+          <li>
+            No Telegram, abra o{" "}
+            <a className="font-medium underline" href="https://t.me/BotFather" target="_blank" rel="noreferrer">
+              @BotFather
+            </a>{" "}
+            e mande <code>/newbot</code>.
+          </li>
+          <li>Escolha o nome (ex.: Alarmes Provedor) e o usuário do bot, terminado em <code>bot</code>.</li>
+          <li>Copie o token que ele responde e cole acima. Depois de salvar, a Lumio mostra o link para pôr o bot no grupo.</li>
+        </ol>
+      )}
       <div className="flex flex-wrap items-end gap-6">
         <Field label="Avisar a partir de" hint={`recebe: ${minSeverityText(form.min_severity)}`}>
           <select
@@ -121,7 +155,7 @@ function ChannelForm({ onCreated, onCancel }: { onCreated: (c: ChannelCreated) =
           Cancelar
         </Button>
         <Button type="submit" disabled={saving}>
-          Salvar canal
+          {saving ? (telegram ? "Conferindo o token…" : "Salvando…") : "Salvar canal"}
         </Button>
       </div>
     </form>
@@ -167,11 +201,13 @@ export function NotificationsPage({ me }: { me: Me }) {
   const isAdmin = me.role === "admin";
   const [adding, setAdding] = useState(false);
   const [secret, setSecret] = useState<{ name: string; value: string } | null>(null);
+  const [connecting, setConnecting] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const { data, isPending } = useQuery({
     queryKey: ["channels"],
     queryFn: () => api<Channel[]>("/notification-channels"),
-    refetchInterval: 15_000,
+    // esperando o /start no grupo: confere a cada 3 s para mostrar o grupo assim que ligar
+    refetchInterval: (q) => (q.state.data?.some((c) => c.type === "telegram" && !c.target) ? 3_000 : 15_000),
   });
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["channels"] });
@@ -185,6 +221,14 @@ export function NotificationsPage({ me }: { me: Me }) {
   const toggle = useMutation({
     mutationFn: (c: Channel) => api<Channel>(`/notification-channels/${c.id}`, { method: "PATCH", body: { enabled: !c.enabled } }),
     onSuccess: refresh,
+  });
+  const resetChat = useMutation({
+    mutationFn: (c: Channel) =>
+      api<Channel>(`/notification-channels/${c.id}`, { method: "PATCH", body: { reset_chat: true } }),
+    onSuccess: (c) => {
+      setConnecting(c.id);
+      refresh();
+    },
   });
   const remove = useMutation({
     mutationFn: (c: Channel) => api<void>(`/notification-channels/${c.id}`, { method: "DELETE" }),
@@ -222,11 +266,57 @@ export function NotificationsPage({ me }: { me: Me }) {
             onCreated={({ channel, secret: s }) => {
               setAdding(false);
               if (s) setSecret({ name: channel.name, value: s });
+              if (channel.type === "telegram") setConnecting(channel.id);
               refresh();
             }}
           />
         </Card>
       )}
+
+      {connecting &&
+        (() => {
+          const c = data?.find((x) => x.id === connecting);
+          if (!c?.telegram_bot) return null;
+          if (c.target)
+            return (
+              <div role="status" className="rounded-md border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+                <p className="font-medium">Pronto! Os alarmes do canal "{c.name}" vão para o grupo "{c.telegram_chat_title}".</p>
+                <p className="mt-1">
+                  Para assumir alarmes pelo botão da mensagem, cada pessoa vincula o próprio Telegram em <b>Minha conta</b>.
+                </p>
+                <button className="mt-2 text-xs underline" onClick={() => setConnecting(null)}>
+                  Fechar
+                </button>
+              </div>
+            );
+          return (
+            <div role="status" className="rounded-md border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800">
+              <p className="font-medium">Falta um passo: pôr o bot @{c.telegram_bot} no grupo do NOC.</p>
+              <p className="mt-1">
+                Clique no botão, escolha o grupo e confirme. O Telegram manda o código para o bot e a Lumio liga o grupo
+                sozinha (esta tela atualiza).
+              </p>
+              {c.telegram_connect_code && (
+                <a
+                  className={buttonClass("primary", "mt-3")}
+                  href={telegramGroupLink(c.telegram_bot, c.telegram_connect_code)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Adicionar ao grupo
+                </a>
+              )}
+              {c.telegram_connect_code && (
+                <p className="mt-2 text-xs">
+                  Ou mande no grupo, com o bot já adicionado:{" "}
+                  <code className="select-all">
+                    /start@{c.telegram_bot} {c.telegram_connect_code}
+                  </code>
+                </p>
+              )}
+            </div>
+          );
+        })()}
 
       <Card title="Canais">
         {isPending ? (
@@ -234,7 +324,7 @@ export function NotificationsPage({ me }: { me: Me }) {
         ) : !data?.length ? (
           <EmptyState
             title="Nenhum canal ainda."
-            text="Sem canal, os alarmes aparecem só no painel. Crie um canal de e-mail ou webhook para ser avisado."
+            text="Sem canal, os alarmes aparecem só no painel. Crie um canal de e-mail, Telegram ou webhook para ser avisado."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -253,9 +343,20 @@ export function NotificationsPage({ me }: { me: Me }) {
                     <tr className={c.enabled ? undefined : "opacity-60"}>
                       <td className={td}>
                         <p className="font-medium">
-                          {c.name} <span className="text-xs font-normal text-slate-500">({c.type === "email" ? "e-mail" : "webhook"})</span>
+                          {c.name} <span className="text-xs font-normal text-slate-500">({typeLabel[c.type]})</span>
                         </p>
-                        <p className="font-mono text-xs break-all text-slate-500">{c.target}</p>
+                        {c.type === "telegram" ? (
+                          <p className="text-xs text-slate-500">
+                            @{c.telegram_bot} ·{" "}
+                            {c.target ? (
+                              <>grupo "{c.telegram_chat_title}"</>
+                            ) : (
+                              <span className="font-medium text-amber-700">ainda sem grupo</span>
+                            )}
+                          </p>
+                        ) : (
+                          <p className="font-mono text-xs break-all text-slate-500">{c.target}</p>
+                        )}
                       </td>
                       <td className={td}>
                         <span className="inline-flex items-center gap-1.5 text-xs">
@@ -281,6 +382,22 @@ export function NotificationsPage({ me }: { me: Me }) {
                         <Button variant="secondary" onClick={() => setOpen(open === c.id ? null : c.id)} aria-expanded={open === c.id}>
                           Entregas
                         </Button>
+                        {isAdmin && c.type === "telegram" && !c.target && (
+                          <Button variant="secondary" onClick={() => setConnecting(c.id)}>
+                            Ligar grupo
+                          </Button>
+                        )}
+                        {isAdmin && c.type === "telegram" && c.target && (
+                          <Button
+                            variant="secondary"
+                            disabled={resetChat.isPending}
+                            onClick={() =>
+                              confirm(`Desligar o grupo "${c.telegram_chat_title}" e ligar outro?`) && resetChat.mutate(c)
+                            }
+                          >
+                            Trocar grupo
+                          </Button>
+                        )}
                         {isAdmin && (
                           <>
                             <Button variant="secondary" onClick={() => toggle.mutate(c)}>
