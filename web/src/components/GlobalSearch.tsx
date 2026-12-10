@@ -159,7 +159,7 @@ export function GlobalSearch({ pages }: { pages: { to: string; label: string }[]
           onKeyDown={onKeyDown}
           placeholder="Buscar cliente, serial, PPPoE, MAC, chamado…"
           aria-label="Buscar cliente, serial, OLT ou chamado"
-          className="h-9 w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-slate-400"
+          className="h-9 w-full min-w-0 bg-transparent text-sm text-ellipsis outline-none placeholder:text-slate-400"
         />
         <kbd className="hidden rounded border border-slate-300 px-1.5 text-[10px] font-medium whitespace-nowrap text-slate-500 md:inline">Ctrl K</kbd>
       </div>

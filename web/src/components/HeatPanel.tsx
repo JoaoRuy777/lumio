@@ -63,7 +63,7 @@ export function HeatPanel({
               role="radio"
               aria-checked={layer === l.id}
               onClick={() => onLayer(l.id)}
-              className={`rounded-md px-1 py-1 text-xs font-medium ${layer === l.id ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+              className={`rounded-md px-1 py-1 text-xs font-medium ${layer === l.id ? "bg-surface text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
             >
               {l.label}
             </button>

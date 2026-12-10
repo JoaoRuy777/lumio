@@ -100,7 +100,7 @@ export function PonPage() {
                 role="radio"
                 aria-checked={hours === w.hours}
                 onClick={() => setHours(w.hours)}
-                className={`rounded-md px-3 py-1 text-sm font-medium ${hours === w.hours ? "bg-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+                className={`rounded-md px-3 py-1 text-sm font-medium ${hours === w.hours ? "bg-surface shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
               >
                 {w.label}
               </button>

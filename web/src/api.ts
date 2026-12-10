@@ -928,6 +928,8 @@ export interface PonHealthItem {
   drops: number;
   onus_with_drops: number;
   top_cause: string | null;
+  /** ONUs sem sinal agora (PON rompida). */
+  onus_offline?: number;
 }
 
 // ------------------------------------------------------------------ migração de OLT/PON

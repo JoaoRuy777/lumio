@@ -86,6 +86,9 @@ body {
 
 /* ------------------------------------------------------------------ mapa (Leaflet) */
 .leaflet-container {
+  /* os painéis do Leaflet usam z-index 400 a 1000: sem isso, passam por cima do
+     assistente, do menu lateral e dos avisos */
+  isolation: isolate;
   font: inherit;
   background: var(--color-slate-100);
 }

@@ -13,7 +13,7 @@ import { mapAt, spansByCustomer, timelineEvents, type TimelineData } from "../ti
 
 type Mode = "live" | "heat" | "viab" | "time";
 
-const selectClass = "rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm";
+const selectClass = "rounded-lg border border-slate-300 bg-surface px-2 py-1.5 text-sm";
 
 /** Filtra o mapa por OLT, PON, bairro ou chamado (CTOs e OLTs acompanham os clientes). */
 function filterMap(data: MapData, f: { olt: string; pon: string; district: string; ticket: string | null }): MapData {
@@ -212,7 +212,7 @@ export function MapPage() {
             aria-pressed={timeOn}
             onClick={() => switchMode("time")}
             className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${
-              timeOn ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+              timeOn ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 bg-surface text-slate-700 hover:bg-slate-50"
             }`}
           >
             {timeOn ? "Sair da linha do tempo" : "Linha do tempo"}

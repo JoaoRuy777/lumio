@@ -23,9 +23,11 @@ export function MiniMap() {
     );
   }
   return (
-    <div className="relative h-full">
+    // isolate: as camadas do Leaflet (z 400 a 1000) e a legenda ficam presas aqui dentro,
+    // abaixo do assistente, do menu e dos avisos
+    <div className="relative isolate h-full">
       <NetworkMap data={data} visible={ALL} onNavigate={navigate} className="h-full min-h-72" bare />
-      <div className="pointer-events-none absolute top-3 right-3 z-[400] flex gap-3 rounded-md border border-slate-200 bg-surface/95 px-2.5 py-1.5 text-xs text-slate-600 shadow-sm">
+      <div className="pointer-events-none absolute top-3 right-3 z-[1000] flex gap-3 rounded-md border border-slate-200 bg-surface/95 px-2.5 py-1.5 text-xs text-slate-600 shadow-sm">
         {(
           [
             ["online", "Online"],

@@ -23,7 +23,8 @@ OLT_SELECT = """
         (SELECT count(*) FROM pon_ports p WHERE p.olt_id = o.id) AS pon_ports,
         (SELECT count(*) FROM onus n WHERE n.olt_id = o.id) AS onus_total,
         (SELECT count(*) FROM onus n WHERE n.olt_id = o.id AND n.online) AS onus_online,
-        (SELECT count(*) FROM alarms a WHERE a.olt_id = o.id AND a.status <> 'cleared') AS active_alarms
+        (SELECT count(*) FROM alarms a WHERE a.olt_id = o.id AND a.status <> 'cleared' AND a.parent_id IS NULL)
+            AS active_alarms
     FROM olts o
 """
 

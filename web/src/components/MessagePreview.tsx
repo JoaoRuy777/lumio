@@ -22,12 +22,12 @@ export function MessagePreview({ body, startsAt, endsAt }: { body: string; start
   const p = preview.data;
   return (
     <div className="rounded-lg bg-[#e5ddd5] p-3" aria-label="Prévia da mensagem">
-      <div className="max-w-md rounded-lg rounded-tl-none bg-white px-3 py-2 text-sm text-slate-800 shadow-xs">
-        <p className="text-xs font-semibold text-emerald-700">Aviso da sua operadora de internet:</p>
+      <div className="max-w-md rounded-lg rounded-tl-none bg-[#ffffff] px-3 py-2 text-sm text-[#1f2937] shadow-xs">
+        <p className="text-xs font-semibold text-[#047857]">Aviso da sua operadora de internet:</p>
         <p className="mt-0.5 whitespace-pre-wrap">{p?.text ?? "…"}</p>
       </div>
       {p && (
-        <p className={`mt-1.5 text-xs ${p.errors.length ? "text-red-700" : "text-slate-600"}`}>
+        <p className={`mt-1.5 text-xs ${p.errors.length ? "text-[#b91c1c]" : "text-[#4b5563]"}`}>
           {p.errors.length ? p.errors.join("; ") : `${p.length} caracteres · exemplo com a cliente Maria, bairro Centro`}
         </p>
       )}

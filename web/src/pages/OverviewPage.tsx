@@ -156,6 +156,7 @@ export function OverviewPage() {
 
   const hours = history.data?.hours ?? [];
   const offline = d.onus.offline;
+  const waiting = (d.onus.unknown ?? 0) > 0;
   const pctOnline = d.onus.total ? (100 * d.onus.online) / d.onus.total : 0;
   const custOff = d.customers_offline ?? 0;
   const s = attendance.data?.summary;
@@ -206,7 +207,7 @@ export function OverviewPage() {
           label="ONUs online"
           value={`${d.onus.online} / ${d.onus.total}`}
           tag={`${pctOnline.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} %`}
-          tone={offline > 0 ? (pctOnline < 90 ? "bad" : "warn") : "good"}
+          tone={offline > 0 ? (pctOnline < 90 ? "bad" : "warn") : waiting ? "neutral" : "good"}
           spark={
             hours.length
               ? {
@@ -224,6 +225,8 @@ export function OverviewPage() {
             >
               {offline} offline
             </Link>
+          ) : waiting ? (
+            `${d.onus.unknown} aguardando a 1ª coleta`
           ) : (
             "todas online"
           )}
@@ -438,9 +441,19 @@ export function OverviewPage() {
                   {p.olt_name} · PON {p.pon}
                 </Link>
                 <span className="text-slate-600 tabular-nums">
-                  {p.drops} {p.drops === 1 ? "queda" : "quedas"} em{" "}
-                  {p.onus_with_drops} {p.onus_with_drops === 1 ? "ONU" : "ONUs"}
-                  {p.top_cause && <> · mais comum: {dropCause(p.top_cause)}</>}
+                  {p.verdict === "down" && p.drops === 0 ? (
+                    // as ONUs de um rompimento ficam dentro do alarme da PON, não contam como quedas soltas
+                    <span className="font-medium text-red-700">
+                      rompimento agora: {p.onus_offline ?? 0}{" "}
+                      {p.onus_offline === 1 ? "ONU sem sinal" : "ONUs sem sinal"}
+                    </span>
+                  ) : (
+                    <>
+                      {p.drops} {p.drops === 1 ? "queda" : "quedas"} em{" "}
+                      {p.onus_with_drops} {p.onus_with_drops === 1 ? "ONU" : "ONUs"}
+                      {p.top_cause && <> · mais comum: {dropCause(p.top_cause)}</>}
+                    </>
+                  )}
                 </span>
               </li>
             ))}

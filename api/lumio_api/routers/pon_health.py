@@ -87,6 +87,7 @@ class PonHealthItem(BaseModel):
     drops: int
     onus_with_drops: int
     top_cause: str | None
+    onus_offline: int = 0            # agora (rompida: quem está sem sinal)
 
 
 async def _verdicts(db, pon_ids: list[UUID]) -> dict[UUID, tuple[Verdict, UUID | None, str | None]]:
@@ -193,7 +194,8 @@ async def pon_health_list(
               AND kind IN ('pon_fiber_cut', 'pon_unstable', 'onu_flapping')
         )
         SELECT p.id AS pon_id, p.name AS pon, o.id AS olt_id, o.name AS olt_name,
-               coalesce(d.drops, 0) AS drops, coalesce(d.onus, 0) AS onus_with_drops, d.top_cause
+               coalesce(d.drops, 0) AS drops, coalesce(d.onus, 0) AS onus_with_drops, d.top_cause,
+               (SELECT count(*) FROM onus n WHERE n.pon_id = p.id AND n.online IS FALSE) AS onus_offline
         FROM pon_ports p JOIN olts o ON o.id = p.olt_id
         LEFT JOIN drops d ON d.pon_id = p.id
         WHERE d.pon_id IS NOT NULL OR p.id IN (SELECT pon_id FROM flagged)

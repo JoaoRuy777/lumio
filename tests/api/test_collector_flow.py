@@ -96,7 +96,8 @@ async def test_falha_vira_alarme_do_provedor_certo(app, client, lab, pool, worke
 
         async def alarm_visible():
             items = (await client.get("/api/olts", headers=a)).json()["items"]
-            return items[0]["active_alarms"] == 9           # 1 rompimento + 8 ONUs
+            # o rompimento conta 1 (as 8 ONUs ficam dentro dele), igual à Visão geral
+            return items[0]["active_alarms"] == 1
         for _ in range(250):
             if await alarm_visible():
                 break

@@ -187,7 +187,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
 ];
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
-  `flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors ${
+  `flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors ${
     isActive ? "bg-[#2dd4bf]/15 font-semibold text-white [&_svg]:text-[#2dd4bf]" : "text-[#c9d2de] hover:bg-white/5 hover:text-white"
   }`;
 
@@ -216,7 +216,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         <div className="min-h-screen lg:pl-60">
           {drawer && <div className="fixed inset-0 z-30 bg-black/50 lg:hidden" onClick={() => setDrawer(false)} aria-hidden />}
           <aside
-            className={`fixed inset-y-0 left-0 z-40 flex w-60 flex-col gap-6 overflow-y-auto bg-[#0b1220] px-3 py-5 transition-transform lg:translate-x-0 ${
+            className={`fixed inset-y-0 left-0 z-40 flex w-60 flex-col gap-5 overflow-y-auto bg-[#0b1220] px-3 py-4 transition-transform lg:translate-x-0 ${
               drawer ? "translate-x-0" : "max-lg:invisible max-lg:-translate-x-full"
             }`}
           >
@@ -230,7 +230,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
                 <Icon name="close" />
               </button>
             </div>
-            <nav className="flex flex-col gap-5" aria-label="Principal">
+            <nav className="flex flex-col gap-4" aria-label="Principal">
               {NAV.map((group) => (
                 <div key={group.title} className="flex flex-col gap-0.5">
                   <span className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-[#8a96a8] uppercase">{group.title}</span>
