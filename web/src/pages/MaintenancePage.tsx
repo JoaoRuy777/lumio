@@ -8,13 +8,11 @@ import {
   type MaintenanceState,
   type MaintenanceWindow,
   type MessageKind,
-  type MessageTemplates,
   type OltList,
   type Pon,
-  type WhatsAppAccount,
 } from "../api";
 import { scope } from "../components/MaintenanceBanner";
-import { MessagePreview } from "../components/MessagePreview";
+import { CustomerNotice, emptyNotice, noticeBody, useTemplates, type NoticeValue } from "../components/CustomerNotice";
 import { Button, Card, Field, inputClass, td, th } from "../components/ui";
 import { dateTime } from "../format";
 import { MessageTable, messageStatus } from "./MessagesPage";
@@ -72,27 +70,13 @@ export function MaintenancePage() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [kind, setKind] = useState<MessageKind>("preventiva");
-  const [notify, setNotify] = useState(false);
-  const [accountId, setAccountId] = useState("");
-  const [beforeH, setBeforeH] = useState(24);
-  // texto só desta manutenção; null = o texto do tipo (tela Mensagens aos clientes)
-  const [msgBefore, setMsgBefore] = useState<string | null>(null);
-  const [msgAfter, setMsgAfter] = useState<string | null>(null);
-
-  const accounts = useQuery({ queryKey: ["whatsapp-accounts"], queryFn: () => api<WhatsAppAccount[]>("/whatsapp/accounts") });
-  const templates = useQuery({
-    queryKey: ["message-templates"],
-    queryFn: () => api<MessageTemplates>("/message-templates"),
-    enabled: notify,
-  });
-  const templateOf = (moment: "before" | "after") =>
-    templates.data?.items.find((t) => t.kind === kind && t.moment === moment)?.body ?? "";
+  const [notice, setNotice] = useState<NoticeValue>(emptyNotice);
+  const templates = useTemplates(notice.notify);
   const audience = useQuery({
     queryKey: ["maintenance-audience", oltId, ponId],
     queryFn: () => api<MaintenanceAudience>(`/maintenance/audience?olt_id=${oltId}${ponId ? `&pon_id=${ponId}` : ""}`),
-    enabled: !!oltId && notify,
+    enabled: !!oltId && notice.notify,
   });
-  const activeAccounts = accounts.data?.filter((a) => a.enabled) ?? [];
 
   const pons = useQuery({
     queryKey: ["pons", oltId],
@@ -115,11 +99,7 @@ export function MaintenancePage() {
           starts_at: new Date(start).toISOString(),
           ends_at: new Date(end).toISOString(),
           kind,
-          notify_customers: notify,
-          whatsapp_account_id: notify && accountId ? accountId : null,
-          notify_before_h: beforeH,
-          msg_before: notify && msgBefore !== null && msgBefore !== templateOf("before") ? msgBefore : null,
-          msg_after: notify && msgAfter !== null && msgAfter !== templateOf("after") ? msgAfter : null,
+          ...noticeBody(notice, templates.data, kind),
         },
       }),
     onSuccess: (w) => {
@@ -129,8 +109,7 @@ export function MaintenancePage() {
           (w.notify_customers ? " Os clientes serão avisados por WhatsApp." : ""),
       );
       setReason("");
-      setMsgBefore(null);
-      setMsgAfter(null);
+      setNotice({ ...notice, msgBefore: null, msgAfter: null });
       refresh();
     },
     onError: (e) => {
@@ -201,8 +180,7 @@ export function MaintenancePage() {
               value={kind}
               onChange={(e) => {
                 setKind(e.target.value as MessageKind);
-                setMsgBefore(null);
-                setMsgAfter(null);
+                setNotice({ ...notice, msgBefore: null, msgAfter: null });
               }}
             >
               {KINDS.map(([k, label]) => (
@@ -258,96 +236,27 @@ export function MaintenancePage() {
               Agendar
             </Button>
           </div>
-          <fieldset className="space-y-3 rounded-lg border border-slate-200 p-3 md:col-span-2 xl:col-span-4">
-            <legend className="px-1 text-sm font-medium text-slate-700">Aviso aos clientes por WhatsApp</legend>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
-              Avisar os clientes afetados (antes e ao finalizar)
-            </label>
-            {notify && activeAccounts.length === 0 && (
-              <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                Nenhuma conta de WhatsApp ativa. Cadastre em{" "}
-                <a href="/mensagens" className="font-medium underline">
-                  Mensagens aos clientes
-                </a>
-                .
-              </p>
-            )}
-            {notify && activeAccounts.length > 0 && (
-              <>
-                <div className="grid gap-3 md:grid-cols-3">
-                  <Field label="Enviar pela conta">
-                    <select className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                      <option value="">Conta padrão</option>
-                      {activeAccounts.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                          {a.test_phone ? " (modo teste)" : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  <Field label="Aviso antes (horas)" hint="0 = avisa só no início">
-                    <input
-                      type="number"
-                      min={0}
-                      max={168}
-                      className={inputClass}
-                      value={beforeH}
-                      onChange={(e) => setBeforeH(Math.max(0, Math.min(168, Number(e.target.value) || 0)))}
-                    />
-                  </Field>
-                  <div className="text-sm text-slate-600 md:pt-6" aria-live="polite">
-                    {!oltId ? (
-                      "Escolha a OLT para ver quantos clientes são afetados."
-                    ) : audience.data ? (
-                      <>
-                        <b>{audience.data.customers}</b> clientes afetados · <b>{audience.data.with_phone}</b> recebem
-                        {audience.data.without_phone > 0 && ` · ${audience.data.without_phone} sem celular`}
-                        {audience.data.opted_out > 0 && ` · ${audience.data.opted_out} pediram para não receber`}
-                      </>
-                    ) : (
-                      "Contando clientes…"
-                    )}
-                  </div>
-                </div>
-                <div className="grid gap-4 lg:grid-cols-2">
-                  {(
-                    [
-                      ["before", "Aviso antes", msgBefore, setMsgBefore],
-                      ["after", "Ao finalizar", msgAfter, setMsgAfter],
-                    ] as const
-                  ).map(([moment, label, value, setValue]) => {
-                    const body = value ?? templateOf(moment);
-                    return (
-                      <div key={moment} className="space-y-2">
-                        <Field label={`Texto: ${label}`} hint="Texto pronto do tipo escolhido; ajuste se quiser (vale só para esta manutenção)">
-                          <textarea
-                            className={`${inputClass} min-h-28`}
-                            maxLength={900}
-                            value={body}
-                            onChange={(e) => setValue(e.target.value)}
-                          />
-                        </Field>
-                        {body && (
-                          <MessagePreview
-                            body={body}
-                            startsAt={start ? new Date(start).toISOString() : undefined}
-                            endsAt={end ? new Date(end).toISOString() : undefined}
-                          />
-                        )}
-                        {value !== null && value !== templateOf(moment) && (
-                          <button type="button" className="text-xs font-medium text-brand-700 hover:underline" onClick={() => setValue(null)}>
-                            Voltar ao texto do tipo
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </fieldset>
+          <CustomerNotice
+            className="md:col-span-2 xl:col-span-4"
+            kind={kind}
+            value={notice}
+            onChange={setNotice}
+            start={start}
+            end={end}
+            audience={
+              !oltId ? (
+                "Escolha a OLT para ver quantos clientes são afetados."
+              ) : audience.data ? (
+                <>
+                  <b>{audience.data.customers}</b> clientes afetados · <b>{audience.data.with_phone}</b> recebem
+                  {audience.data.without_phone > 0 && ` · ${audience.data.without_phone} sem celular`}
+                  {audience.data.opted_out > 0 && ` · ${audience.data.opted_out} pediram para não receber`}
+                </>
+              ) : (
+                "Contando clientes…"
+              )
+            }
+          />
           {(error || saved) && (
             <p
               role={error ? "alert" : "status"}

@@ -16,7 +16,7 @@ from .config import Settings
 from .db import create_pool
 from .routers import (acs, alarms, assistant, audit_log, auth, channels, cpe, ctos, customers, escalation, events, heatmap,
                       internal, maintenance, network, olts, onu_commands, overview, pon_health, reports,
-                      status_page, users, whatsapp)
+                      status_page, users, whatsapp, migrations)
 from .security import Cipher
 
 
@@ -81,6 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(events.router)
     api.include_router(channels.router)
     api.include_router(whatsapp.router)
+    api.include_router(migrations.router)
     api.include_router(reports.router)
     api.include_router(users.router)
     api.include_router(customers.router)

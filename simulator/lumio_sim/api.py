@@ -27,6 +27,9 @@ class ScenarioRequest(BaseModel):
     rate_db_per_min: float | None = None
     target_dbm: float | None = None
     cpu: float | None = None
+    target_olt: str | None = Field(None, description="move_onus: OLT de destino")
+    target_pon: str | None = Field(None, description="move_onus: PON de destino")
+    target_onus: list[int] | None = Field(None, description="move_onus: índice de cada ONU no destino")
 
 
 class TickRequest(BaseModel):

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import random
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 # Faixa típica de recepção de uma ONU saudável em GPON (ITU-T G.984)
 RX_BASE_MIN = -24.0
@@ -107,7 +107,7 @@ class Olt:
                 onu.tick(rng, minutes)
 
 
-SCENARIOS = ("onu_down", "onu_up", "degrade", "fiber_cut", "olt_down", "overload", "flap", "reset")
+SCENARIOS = ("onu_down", "onu_up", "degrade", "fiber_cut", "olt_down", "overload", "flap", "reset", "move_onus")
 
 
 class Network:
@@ -242,6 +242,33 @@ class Network:
         onu.flap_active = onu.flap_left > 0
         onu.flap_timer = onu.flap_up_min
         return self.onu_up(olt, pon, onu.onu_id)
+
+    def move_onus(self, olt: str, pon: str, target_olt: str, target_pon: str, onus: list[int] | int | None = None,
+                  target_onus: list[int] | None = None) -> list[Event]:
+        """Migração física: a fibra das ONUs sai da PON de origem (caem com LOS e somem da
+        tabela da OLT) e passa para a PON de destino, onde sobem com o mesmo serial.
+        target_onus: o índice de cada uma no destino (sem ele, o mesmo da origem ou o
+        próximo livre)."""
+        src, dst = self.olt(olt).pon(pon), self.olt(target_olt).pon(target_pon)
+        ids = sorted(src.onus) if onus is None else ([onus] if isinstance(onus, int) else list(onus))
+        if target_onus is not None and len(target_onus) != len(ids):
+            raise LookupError("target_onus precisa ter um índice para cada ONU")
+        events: list[Event] = []
+        for k, i in enumerate(ids):
+            o = self.olt(olt).onu(pon, i)
+            down = self.onu_down(olt, pon, i, cause="los")
+            for e in down:
+                e.detail["snapshot"] = replace(o)
+            events += down
+            new_id = target_onus[k] if target_onus is not None else (i if i not in dst.onus else
+                                                                       next(n for n in range(128) if n not in dst.onus))
+            if new_id in dst.onus:
+                raise LookupError(f"ONU {new_id} já existe na porta {target_pon} da {target_olt}")
+            del src.onus[i]
+            o.onu_id, o.online, o.down_cause = new_id, True, None
+            o.rx = o.base_rx
+            dst.onus[new_id] = o
+        return events
 
     def olt_down(self, olt: str) -> list[Event]:
         # OLT fora do ar não manda trap: a Lumio tem que perceber pela falta de resposta.

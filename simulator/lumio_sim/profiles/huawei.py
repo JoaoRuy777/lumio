@@ -120,7 +120,8 @@ def trap_varbinds(olt: Olt, event: Event) -> list[tuple[tuple[int, ...], object]
     if event.kind == "olt_cpu_high":
         return [name, (CPU_USAGE + (MAIN_BOARD,), v2c.Integer32(round(olt.cpu)))]
     pon = olt.pon(event.pon)
-    onu = pon.onus[event.onu]
+    # ONU que mudou de PON (move_onus) já saiu da tabela: a trap usa a foto da hora da queda
+    onu = event.detail.get("snapshot") or pon.onus[event.onu]
     idx = (pon_ifindex(pon.frame, pon.slot, pon.port), onu.onu_id)
     binds = [
         name,

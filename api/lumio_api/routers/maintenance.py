@@ -83,6 +83,7 @@ class MaintenanceOut(BaseModel):
     before_queued_at: datetime | None
     after_queued_at: datetime | None
     messages: dict[str, int]             # mensagens aos clientes por status (sent, failed, skipped...)
+    migration_id: UUID | None = None     # janela criada por uma migração de OLT/PON
 
 
 class Audience(BaseModel):

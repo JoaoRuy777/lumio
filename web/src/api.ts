@@ -786,7 +786,7 @@ export interface EscalationRule {
 
 // ------------------------------------------------------------------ auditoria
 
-export type AuditCategory = "auth" | "user" | "olt" | "channel" | "escalation" | "maintenance" | "customer" | "cto" | "onu" | "status_page" | "acs";
+export type AuditCategory = "auth" | "user" | "olt" | "channel" | "escalation" | "maintenance" | "customer" | "cto" | "onu" | "status_page" | "acs" | "whatsapp" | "message_template" | "migration";
 
 export interface AuditEntry {
   id: string;
@@ -912,4 +912,105 @@ export interface PonHealthItem {
   drops: number;
   onus_with_drops: number;
   top_cause: string | null;
+}
+
+// ------------------------------------------------------------------ migração de OLT/PON
+
+export type MigrationStatus = "planned" | "running" | "done" | "cancelled";
+export type MigrationItemState = "waiting" | "online" | "offline_target" | "failed";
+
+export interface MigrationPair {
+  source_pon_id: string;
+  source_pon: string;
+  target_pon_id: string;
+  target_pon: string;
+  onus: number;
+  customers: number;
+  /** ONUs que já estão na PON de destino. */
+  target_used: number;
+  vlan: number | null;
+}
+
+export interface MigrationPlanItem {
+  serial: string;
+  customer_id: string | null;
+  customer_name: string | null;
+  source_pon_id: string;
+  source_pon: string;
+  source_onu_index: number;
+  target_pon_id: string;
+  target_pon: string;
+  target_onu_index: number;
+  online: boolean | null;
+}
+
+export interface MigrationPlan {
+  source_olt: string;
+  target_olt: string;
+  pairs: MigrationPair[];
+  items: MigrationPlanItem[];
+  errors: string[];
+  warnings: string[];
+  customers: number;
+  with_phone: number;
+}
+
+export interface MigrationSummary {
+  id: string;
+  name: string;
+  source_olt_id: string;
+  source_olt: string;
+  target_olt_id: string;
+  target_olt: string;
+  status: MigrationStatus;
+  starts_at: string;
+  ends_at: string;
+  created_by: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  execute_on_olt: boolean;
+  notify_customers: boolean;
+  total: number;
+  /** ONUs online na OLT de destino. */
+  arrived: number;
+  failed: number;
+}
+
+export interface MigrationItem {
+  id: string;
+  serial: string;
+  customer_id: string | null;
+  customer_name: string | null;
+  source_pon: string;
+  source_onu_index: number;
+  target_pon: string;
+  target_onu_index: number;
+  state: MigrationItemState;
+  status: "pending" | "sent" | "provisioned" | "failed" | "skipped";
+  last_error: string | null;
+  found_at: string | null;
+  wrong_position: boolean;
+  rx_dbm: number | null;
+  onu_id: string | null;
+  arrived_at: string | null;
+}
+
+export interface MigrationDetail extends MigrationSummary {
+  line_profile_id: number | null;
+  srv_profile_id: number | null;
+  vlan: number | null;
+  user_vlan: number | null;
+  gemport: number;
+  keep_onu_index: boolean;
+  description: string;
+  remove_from_source: boolean;
+  notes: string | null;
+  whatsapp_account_id: string | null;
+  notify_before_h: number;
+  msg_before: string | null;
+  msg_after: string | null;
+  pairs: MigrationPair[];
+  items: MigrationItem[];
+  windows: { id: string; pon: string | null; starts_at: string; ends_at: string; cancelled_at: string | null; messages: Partial<Record<CustomerMessageStatus, number>> }[];
 }

@@ -53,9 +53,13 @@ ACTION_LABEL = {
     "whatsapp.test": "Mandou mensagem de teste no WhatsApp",
     "message_template.update": "Editou texto de mensagem aos clientes",
     "message_template.reset": "Voltou texto de mensagem ao padrão",
+    "migration.create": "Planejou migração de OLT/PON",
+    "migration.start": "Iniciou migração de OLT/PON",
+    "migration.finish": "Concluiu migração de OLT/PON",
+    "migration.cancel": "Cancelou migração de OLT/PON",
 }
 
-Category = Literal["auth", "user", "olt", "channel", "escalation", "maintenance", "customer", "cto", "onu", "assistant", "status_page", "acs", "whatsapp", "message_template"]
+Category = Literal["auth", "user", "olt", "channel", "escalation", "maintenance", "customer", "cto", "onu", "assistant", "status_page", "acs", "whatsapp", "message_template", "migration"]
 
 
 class AuditEntry(BaseModel):

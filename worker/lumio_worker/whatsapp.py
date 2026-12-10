@@ -56,6 +56,14 @@ AUDIENCE_SQL = """
     WHERE c.tenant_id = $1 AND n.olt_id = $2 AND ($3::uuid IS NULL OR n.pon_id = $3)
     ORDER BY c.id
 """
+# Migração: as ONUs saem da PON de origem; o público é o do plano
+MIGRATION_AUDIENCE_SQL = """
+    SELECT DISTINCT ON (c.id) c.id, c.name, c.phone, c.district, c.whatsapp_opt_out
+    FROM olt_migration_items i
+    JOIN customers c ON c.tenant_id = i.tenant_id AND c.onu_serial = i.serial
+    WHERE i.migration_id = $1 AND i.source_pon_id = $2
+    ORDER BY c.id
+"""
 ACCOUNT_SQL = """
     SELECT * FROM whatsapp_accounts
     WHERE tenant_id = $1 AND enabled AND (id = $2 OR ($2::uuid IS NULL AND is_default))
@@ -126,7 +134,9 @@ class WhatsAppSender:
             "SELECT body FROM message_templates WHERE tenant_id = $1 AND kind = $2 AND moment = $3",
             w["tenant_id"], w["kind"], moment) or messages.DEFAULTS[(w["kind"], moment)]
         rows = []
-        for c in await conn.fetch(AUDIENCE_SQL, w["tenant_id"], w["olt_id"], w["pon_id"]):
+        audience = (await conn.fetch(MIGRATION_AUDIENCE_SQL, w["migration_id"], w["pon_id"]) if w["migration_id"]
+                    else await conn.fetch(AUDIENCE_SQL, w["tenant_id"], w["olt_id"], w["pon_id"]))
+        for c in audience:
             phone = messages.normalize_phone(c["phone"])
             text = messages.render(body, messages.context(customer_name=c["name"], provider=provider,
                                                           starts_at=w["starts_at"], ends_at=w["ends_at"],

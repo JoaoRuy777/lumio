@@ -439,6 +439,11 @@ class Processor:
             """,
             ids, onlines, serials, ctx.ts,
         )
+        if len(changed) < len(ids):          # alguma posição do cache sumiu (ONU que mudou de lugar)
+            self._forget_cache()
+        arrived = [r["id"] for r in changed if r["online"] and r["prev"] is not True]
+        if arrived:
+            await self._moved_onus(ctx, arrived)
         order = {onu_id: i for i, onu_id in enumerate(ids)}          # mantém a ordem da OLT (PON, ONU)
         for row in sorted(changed, key=lambda x: order[x["id"]]):
             pon_id, serial, cause = pons[row["id"]]
@@ -448,6 +453,40 @@ class Processor:
             elif row["prev"] is False and row["online"]:
                 await self._onu_came_online(ctx, pon_id, row["id"])
         await self._clear_quiet(ctx)
+
+    async def _moved_onus(self, ctx: Ctx, arrived: list[UUID]) -> None:
+        """ONU que apareceu online numa posição nova enquanto a antiga (mesmo serial) está
+        offline mudou de lugar (migração de OLT/PON, troca de porta): o histórico de sinal,
+        os alarmes e os comandos vão para a posição nova e a antiga deixa de existir. Sem
+        isso o cliente aparece duas vezes (o cadastro liga cliente e ONU pelo serial)."""
+        pairs = await ctx.conn.fetch(
+            """
+            SELECT old.id AS old_id, old.pon_id AS old_pon_id, new.id AS new_id
+            FROM onus new
+            JOIN onus old ON old.tenant_id = new.tenant_id AND old.serial = new.serial AND old.id <> new.id
+            WHERE new.id = ANY($1::uuid[]) AND new.serial IS NOT NULL AND old.online IS NOT TRUE
+            """, arrived)
+        for p in pairs:
+            for alarm_id in await ctx.conn.fetch(
+                    "UPDATE alarms SET status = 'cleared', cleared_at = $2 WHERE onu_id = $1 AND status <> 'cleared' "
+                    "RETURNING id", p["old_id"], ctx.ts):
+                await self._enqueue_cleared(ctx, alarm_id["id"])
+            for table in ("alarms", "optical_readings", "onu_commands"):
+                await ctx.conn.execute(f"UPDATE {table} SET onu_id = $2 WHERE onu_id = $1", p["old_id"], p["new_id"])
+            await ctx.conn.execute("DELETE FROM onus WHERE id = $1", p["old_id"])
+            for key, value in list(self._onus.items()):
+                if value == p["old_id"]:
+                    del self._onus[key]
+            log.info("ONU mudou de posição: %s -> %s", p["old_id"], p["new_id"])
+        # PON que ficou sem ONU fora do ar (todas mudaram de lugar): o rompimento acabou
+        for pon_id in {p["old_pon_id"] for p in pairs}:
+            if await ctx.conn.fetchval("SELECT 1 FROM onus WHERE pon_id = $1 AND online IS NOT TRUE LIMIT 1", pon_id):
+                continue
+            for r in await ctx.conn.fetch(
+                    "UPDATE alarms SET status = 'cleared', cleared_at = $2 WHERE tenant_id = $3 AND pon_id = $1 "
+                    "AND onu_id IS NULL AND status <> 'cleared' RETURNING id, kind", pon_id, ctx.ts, ctx.tenant_id):
+                ctx.events.append({"type": "alarm.cleared", "alarm_id": r["id"], "kind": r["kind"], "olt_id": ctx.olt_id})
+                await self._enqueue_cleared(ctx, r["id"])
 
     async def _on_onu_optical(self, ctx: Ctx, r: dict) -> None:
         # Sprint 6: leituras, potência atual e encerramento de "sinal baixo" em
