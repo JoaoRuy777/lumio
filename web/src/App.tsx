@@ -35,6 +35,7 @@ import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { StatusPage } from "./pages/StatusPage";
 import { UsersPage } from "./pages/UsersPage";
 import { MaintenancePage } from "./pages/MaintenancePage";
+import { MessagesPage } from "./pages/MessagesPage";
 import { AuditPage } from "./pages/AuditPage";
 import { Loading } from "./components/ui";
 
@@ -111,6 +112,7 @@ export function AppRoutes({ onLogout }: { onLogout: () => void }) {
         <Route path="alarms" element={<AlarmsPage />} />
         <Route path="alarms/:id" element={<MeGate>{(me) => <AlarmPage me={me} />}</MeGate>} />
         <Route path="reports" element={<ReportsPage />} />
+        <Route path="mensagens" element={<MeGate>{(me) => <MessagesPage me={me} />}</MeGate>} />
         <Route path="notifications" element={<MeGate>{(me) => <NotificationsPage me={me} />}</MeGate>} />
         <Route path="users" element={<MeGate>{(me) => <UsersPage me={me} />}</MeGate>} />
         <Route path="conta" element={<MeGate>{(me) => <AccountPage me={me} />}</MeGate>} />
@@ -167,6 +169,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     title: "Gestão",
     items: [
       { to: "/notifications", label: "Notificações", icon: "notifications" },
+      { to: "/mensagens", label: "Mensagens aos clientes", icon: "whatsapp" },
       { to: "/users", label: "Usuários", icon: "users" },
       { to: "/auditoria", label: "Auditoria", icon: "audit", adminOnly: true },
     ],

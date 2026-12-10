@@ -682,6 +682,91 @@ export interface MaintenanceWindow {
   cancelled_at: string | null;
   state: MaintenanceState;
   alarms_silenced: number;
+  kind: MessageKind;
+  notify_customers: boolean;
+  whatsapp_account_id: string | null;
+  notify_before_h: number;
+  msg_before: string | null;
+  msg_after: string | null;
+  before_queued_at: string | null;
+  after_queued_at: string | null;
+  /** Mensagens aos clientes por situação (sent, failed, skipped...). */
+  messages: Partial<Record<CustomerMessageStatus, number>>;
+}
+
+export interface MaintenanceAudience {
+  customers: number;
+  with_phone: number;
+  opted_out: number;
+  without_phone: number;
+}
+
+// ------------------------------------------------------------------ WhatsApp aos clientes
+
+export type MessageKind = "preventiva" | "corretiva" | "emergencial" | "troca_equipamento" | "migracao";
+export type MessageMoment = "before" | "after";
+export type CustomerMessageStatus = "pending" | "sending" | "sent" | "failed" | "skipped" | "cancelled";
+
+export interface WhatsAppAccount {
+  id: string;
+  name: string;
+  display_phone: string | null;
+  phone_number_id: string;
+  template_name: string;
+  template_lang: string;
+  /** Modo teste: tudo vai para este celular. */
+  test_phone: string | null;
+  is_default: boolean;
+  enabled: boolean;
+  created_at: string;
+  sent_30d: number;
+  failed_30d: number;
+  last_error: string | null;
+}
+
+export interface MessageTemplate {
+  kind: MessageKind;
+  kind_label: string;
+  moment: MessageMoment;
+  moment_label: string;
+  body: string;
+  is_default: boolean;
+  default_body: string;
+  updated_at: string | null;
+}
+
+export interface MessageTemplates {
+  placeholders: Record<string, string>;
+  items: MessageTemplate[];
+}
+
+export interface MessagePreview {
+  text: string;
+  length: number;
+  errors: string[];
+}
+
+export interface CustomerMessage {
+  id: string;
+  customer_id: string | null;
+  customer_name: string | null;
+  phone: string | null;
+  body: string;
+  source_type: string;
+  source_id: string | null;
+  moment: "before" | "after" | "test";
+  status: CustomerMessageStatus;
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+  sent_at: string | null;
+  account_name: string | null;
+}
+
+export interface CustomerMessagePage {
+  items: CustomerMessage[];
+  total: number;
+  counts: Partial<Record<CustomerMessageStatus, number>>;
 }
 
 // ------------------------------------------------------------------ escalonamento

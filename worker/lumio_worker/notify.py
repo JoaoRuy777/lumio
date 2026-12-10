@@ -313,7 +313,8 @@ DETAIL_SQL = """
 
 class Notifier:
     def __init__(self, pool: asyncpg.Pool, secret_key: str, smtp: SmtpConfig, *, public_url: str = "",
-                 allow_private: bool = False, http: httpx.AsyncClient | None = None, poll_s: float = 2.0):
+                 allow_private: bool = False, http: httpx.AsyncClient | None = None, poll_s: float = 2.0,
+                 whatsapp_api_url: str | None = None):
         self.pool = pool
         self.fernet = Fernet(secret_key.encode())
         self.smtp = smtp
@@ -325,12 +326,15 @@ class Notifier:
         self.failed = 0
         self.escalated = 0
         self._next_escalation = 0.0
+        from .whatsapp import GRAPH_URL, WhatsAppSender
+        self.whatsapp = WhatsAppSender(pool, self.fernet, self.http, api_url=whatsapp_api_url or GRAPH_URL)
 
     async def recover(self) -> None:
         """Entregas que ficaram 'sending' (o processo caiu no meio) voltam para a fila."""
         n = await self.pool.execute("UPDATE notifications SET status = 'pending' WHERE status = 'sending'")
         if n != "UPDATE 0":
             log.info("recuperadas: %s", n)
+        await self.pool.execute("UPDATE customer_messages SET status = 'pending' WHERE status = 'sending'")
 
     async def escalate(self) -> int:
         """Enfileira os avisos de escalonamento vencidos (todas as regras de todos os provedores)."""
@@ -345,11 +349,13 @@ class Notifier:
         if time.monotonic() >= self._next_escalation:
             self._next_escalation = time.monotonic() + ESCALATE_EVERY_S
             await self.escalate()
+            await self.whatsapp.queue_due()          # avisos de manutenção aos clientes
         ids = [r["id"] for r in await self.pool.fetch(DUE_SQL, BATCH)]
         await asyncio.gather(*(self._deliver(i) for i in ids))
         resets = await self.pool.fetch(RESET_DUE_SQL, BATCH)
         await asyncio.gather(*(self._send_reset(r) for r in resets))
-        return len(ids) + len(resets)
+        whatsapp = await self.whatsapp.send_due()
+        return len(ids) + len(resets) + whatsapp
 
     async def _send_reset(self, r: asyncpg.Record) -> None:
         """E-mail de "esqueci minha senha". Enviado, a cópia cifrada do token é apagada."""

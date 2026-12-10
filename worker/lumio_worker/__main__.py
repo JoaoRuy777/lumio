@@ -94,6 +94,7 @@ async def notify_main() -> None:
         pool, os.environ["LUMIO_SECRET_KEY"], smtp,
         public_url=os.environ.get("LUMIO_PUBLIC_URL", ""),
         allow_private=os.environ.get("LUMIO_WEBHOOK_ALLOW_PRIVATE", "").lower() in ("1", "true", "yes"),
+        whatsapp_api_url=os.environ.get("WHATSAPP_API_URL") or None,      # testes: API falsa da Meta
     )
     log.info("notificador no ar (SMTP %s)", smtp.host or "não configurado")
     await notifier.run()

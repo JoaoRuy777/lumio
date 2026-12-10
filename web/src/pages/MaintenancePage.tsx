@@ -1,9 +1,32 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
-import { api, ApiError, type MaintenanceState, type MaintenanceWindow, type OltList, type Pon } from "../api";
+import { Fragment, useState, type FormEvent } from "react";
+import {
+  api,
+  ApiError,
+  type CustomerMessagePage,
+  type MaintenanceAudience,
+  type MaintenanceState,
+  type MaintenanceWindow,
+  type MessageKind,
+  type MessageTemplates,
+  type OltList,
+  type Pon,
+  type WhatsAppAccount,
+} from "../api";
 import { scope } from "../components/MaintenanceBanner";
+import { MessagePreview } from "../components/MessagePreview";
 import { Button, Card, Field, inputClass, td, th } from "../components/ui";
 import { dateTime } from "../format";
+import { MessageTable, messageStatus } from "./MessagesPage";
+
+const KINDS: [MessageKind, string][] = [
+  ["preventiva", "Preventiva"],
+  ["corretiva", "Corretiva"],
+  ["emergencial", "Emergencial"],
+  ["troca_equipamento", "Troca de equipamento"],
+  ["migracao", "Migração de OLT/PON"],
+];
+const kindLabel = Object.fromEntries(KINDS) as Record<MessageKind, string>;
 
 const DURATIONS = [
   { label: "30 min", min: 30 },
@@ -48,6 +71,28 @@ export function MaintenancePage() {
   const [end, setEnd] = useState(() => localInput(new Date(nextQuarter().getTime() + 2 * 3_600_000)));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [kind, setKind] = useState<MessageKind>("preventiva");
+  const [notify, setNotify] = useState(false);
+  const [accountId, setAccountId] = useState("");
+  const [beforeH, setBeforeH] = useState(24);
+  // texto só desta manutenção; null = o texto do tipo (tela Mensagens aos clientes)
+  const [msgBefore, setMsgBefore] = useState<string | null>(null);
+  const [msgAfter, setMsgAfter] = useState<string | null>(null);
+
+  const accounts = useQuery({ queryKey: ["whatsapp-accounts"], queryFn: () => api<WhatsAppAccount[]>("/whatsapp/accounts") });
+  const templates = useQuery({
+    queryKey: ["message-templates"],
+    queryFn: () => api<MessageTemplates>("/message-templates"),
+    enabled: notify,
+  });
+  const templateOf = (moment: "before" | "after") =>
+    templates.data?.items.find((t) => t.kind === kind && t.moment === moment)?.body ?? "";
+  const audience = useQuery({
+    queryKey: ["maintenance-audience", oltId, ponId],
+    queryFn: () => api<MaintenanceAudience>(`/maintenance/audience?olt_id=${oltId}${ponId ? `&pon_id=${ponId}` : ""}`),
+    enabled: !!oltId && notify,
+  });
+  const activeAccounts = accounts.data?.filter((a) => a.enabled) ?? [];
 
   const pons = useQuery({
     queryKey: ["pons", oltId],
@@ -69,12 +114,23 @@ export function MaintenancePage() {
           reason,
           starts_at: new Date(start).toISOString(),
           ends_at: new Date(end).toISOString(),
+          kind,
+          notify_customers: notify,
+          whatsapp_account_id: notify && accountId ? accountId : null,
+          notify_before_h: beforeH,
+          msg_before: notify && msgBefore !== null && msgBefore !== templateOf("before") ? msgBefore : null,
+          msg_after: notify && msgAfter !== null && msgAfter !== templateOf("after") ? msgAfter : null,
         },
       }),
     onSuccess: (w) => {
       setError(null);
-      setSaved(`Manutenção ${w.state === "active" ? "iniciada" : "agendada"}: ${scope(w)}.`);
+      setSaved(
+        `Manutenção ${w.state === "active" ? "iniciada" : "agendada"}: ${scope(w)}.` +
+          (w.notify_customers ? " Os clientes serão avisados por WhatsApp." : ""),
+      );
       setReason("");
+      setMsgBefore(null);
+      setMsgAfter(null);
       refresh();
     },
     onError: (e) => {
@@ -139,7 +195,24 @@ export function MaintenancePage() {
               ))}
             </select>
           </Field>
-          <div className="md:col-span-2">
+          <Field label="Tipo">
+            <select
+              className={inputClass}
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value as MessageKind);
+                setMsgBefore(null);
+                setMsgAfter(null);
+              }}
+            >
+              {KINDS.map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div>
             <Field label="Motivo" hint="Aparece no painel e no chamado dos alarmes da janela">
               <input
                 className={inputClass}
@@ -185,6 +258,96 @@ export function MaintenancePage() {
               Agendar
             </Button>
           </div>
+          <fieldset className="space-y-3 rounded-lg border border-slate-200 p-3 md:col-span-2 xl:col-span-4">
+            <legend className="px-1 text-sm font-medium text-slate-700">Aviso aos clientes por WhatsApp</legend>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+              Avisar os clientes afetados (antes e ao finalizar)
+            </label>
+            {notify && activeAccounts.length === 0 && (
+              <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                Nenhuma conta de WhatsApp ativa. Cadastre em{" "}
+                <a href="/mensagens" className="font-medium underline">
+                  Mensagens aos clientes
+                </a>
+                .
+              </p>
+            )}
+            {notify && activeAccounts.length > 0 && (
+              <>
+                <div className="grid gap-3 md:grid-cols-3">
+                  <Field label="Enviar pela conta">
+                    <select className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                      <option value="">Conta padrão</option>
+                      {activeAccounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                          {a.test_phone ? " (modo teste)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Aviso antes (horas)" hint="0 = avisa só no início">
+                    <input
+                      type="number"
+                      min={0}
+                      max={168}
+                      className={inputClass}
+                      value={beforeH}
+                      onChange={(e) => setBeforeH(Math.max(0, Math.min(168, Number(e.target.value) || 0)))}
+                    />
+                  </Field>
+                  <div className="text-sm text-slate-600 md:pt-6" aria-live="polite">
+                    {!oltId ? (
+                      "Escolha a OLT para ver quantos clientes são afetados."
+                    ) : audience.data ? (
+                      <>
+                        <b>{audience.data.customers}</b> clientes afetados · <b>{audience.data.with_phone}</b> recebem
+                        {audience.data.without_phone > 0 && ` · ${audience.data.without_phone} sem celular`}
+                        {audience.data.opted_out > 0 && ` · ${audience.data.opted_out} pediram para não receber`}
+                      </>
+                    ) : (
+                      "Contando clientes…"
+                    )}
+                  </div>
+                </div>
+                <div className="grid gap-4 lg:grid-cols-2">
+                  {(
+                    [
+                      ["before", "Aviso antes", msgBefore, setMsgBefore],
+                      ["after", "Ao finalizar", msgAfter, setMsgAfter],
+                    ] as const
+                  ).map(([moment, label, value, setValue]) => {
+                    const body = value ?? templateOf(moment);
+                    return (
+                      <div key={moment} className="space-y-2">
+                        <Field label={`Texto: ${label}`} hint="Texto pronto do tipo escolhido; ajuste se quiser (vale só para esta manutenção)">
+                          <textarea
+                            className={`${inputClass} min-h-28`}
+                            maxLength={900}
+                            value={body}
+                            onChange={(e) => setValue(e.target.value)}
+                          />
+                        </Field>
+                        {body && (
+                          <MessagePreview
+                            body={body}
+                            startsAt={start ? new Date(start).toISOString() : undefined}
+                            endsAt={end ? new Date(end).toISOString() : undefined}
+                          />
+                        )}
+                        {value !== null && value !== templateOf(moment) && (
+                          <button type="button" className="text-xs font-medium text-brand-700 hover:underline" onClick={() => setValue(null)}>
+                            Voltar ao texto do tipo
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </fieldset>
           {(error || saved) && (
             <p
               role={error ? "alert" : "status"}
@@ -221,6 +384,7 @@ function WindowTable({
   onEnd?: (id: string) => void;
   busy?: boolean;
 }) {
+  const [openId, setOpenId] = useState<string | null>(null);
   return (
     <Card title={title}>
       {items.length === 0 ? (
@@ -235,6 +399,7 @@ function WindowTable({
                 <th className={th}>Motivo</th>
                 <th className={th}>Período</th>
                 <th className={th}>Alarmes sem aviso</th>
+                <th className={th}>WhatsApp</th>
                 {onEnd && <th className={th} aria-label="Ações" />}
               </tr>
             </thead>
@@ -242,7 +407,8 @@ function WindowTable({
               {items.map((w) => {
                 const [label, cls] = STATE[w.state];
                 return (
-                  <tr key={w.id}>
+                  <Fragment key={w.id}>
+                  <tr>
                     <td className={td}>
                       <span
                         className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset ${cls}`}
@@ -252,7 +418,8 @@ function WindowTable({
                     </td>
                     <td className={`${td} font-medium`}>{scope(w)}</td>
                     <td className={td}>
-                      {w.reason}
+                      <span className="mr-1 text-xs font-medium text-slate-500 uppercase">{kindLabel[w.kind]}</span>
+                      <span className="block">{w.reason}</span>
                       {w.created_by && <span className="block text-xs text-slate-500">por {w.created_by}</span>}
                     </td>
                     <td className={`${td} whitespace-nowrap text-slate-600`}>
@@ -260,6 +427,9 @@ function WindowTable({
                       <span className="block">até {dateTime(w.ends_at)}</span>
                     </td>
                     <td className={`${td} tabular-nums`}>{w.alarms_silenced}</td>
+                    <td className={td}>
+                      <MessagesCell w={w} open={openId === w.id} onToggle={() => setOpenId(openId === w.id ? null : w.id)} />
+                    </td>
                     {onEnd && (
                       <td className={`${td} text-right`}>
                         <Button variant="secondary" disabled={busy} onClick={() => onEnd(w.id)}>
@@ -268,6 +438,14 @@ function WindowTable({
                       </td>
                     )}
                   </tr>
+                  {openId === w.id && (
+                    <tr>
+                      <td colSpan={onEnd ? 7 : 6} className="bg-slate-50/60 p-0">
+                        <WindowMessages id={w.id} />
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -276,4 +454,35 @@ function WindowTable({
       )}
     </Card>
   );
+}
+
+function MessagesCell({ w, open, onToggle }: { w: MaintenanceWindow; open: boolean; onToggle: () => void }) {
+  if (!w.notify_customers) return <span className="text-slate-400">—</span>;
+  const total = Object.values(w.messages).reduce((a, b) => a + (b ?? 0), 0);
+  if (total === 0)
+    return (
+      <span className="text-xs text-slate-500">
+        {w.state === "scheduled" ? `Aviso ${w.notify_before_h} h antes` : "Montando a fila…"}
+      </span>
+    );
+  return (
+    <button type="button" onClick={onToggle} aria-expanded={open} className="text-left text-xs hover:underline">
+      {(Object.entries(w.messages) as [keyof typeof messageStatus, number][]).map(([st, n]) => (
+        <span key={st} className={`block ${messageStatus[st][1]}`}>
+          {n} {messageStatus[st][0].toLowerCase()}
+        </span>
+      ))}
+      <span className="font-medium text-brand-700">{open ? "Esconder" : "Ver mensagens"}</span>
+    </button>
+  );
+}
+
+function WindowMessages({ id }: { id: string }) {
+  const page = useQuery({
+    queryKey: ["customer-messages", "window", id],
+    queryFn: () => api<CustomerMessagePage>(`/customer-messages?source_id=${id}&limit=500`),
+    refetchInterval: 15_000,
+  });
+  if (!page.data) return <p className="px-4 py-3 text-sm text-slate-500">Carregando…</p>;
+  return <MessageTable items={page.data.items} />;
 }

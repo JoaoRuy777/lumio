@@ -47,9 +47,15 @@ ACTION_LABEL = {
     "status_page.update": "Alterou a página pública de status",
     "acs.update": "Alterou o endereço do ACS TR-069",
     "acs.integration": "Alterou o acesso à API do ACS TR-069",
+    "whatsapp.create": "Cadastrou conta de WhatsApp",
+    "whatsapp.update": "Alterou conta de WhatsApp",
+    "whatsapp.delete": "Removeu conta de WhatsApp",
+    "whatsapp.test": "Mandou mensagem de teste no WhatsApp",
+    "message_template.update": "Editou texto de mensagem aos clientes",
+    "message_template.reset": "Voltou texto de mensagem ao padrão",
 }
 
-Category = Literal["auth", "user", "olt", "channel", "escalation", "maintenance", "customer", "cto", "onu", "assistant", "status_page", "acs"]
+Category = Literal["auth", "user", "olt", "channel", "escalation", "maintenance", "customer", "cto", "onu", "assistant", "status_page", "acs", "whatsapp", "message_template"]
 
 
 class AuditEntry(BaseModel):

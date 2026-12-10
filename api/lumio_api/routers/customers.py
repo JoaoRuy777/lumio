@@ -162,7 +162,9 @@ COLUMNS = {
     "lon": ("longitude", "lon", "lng"),
     "cto": ("cto", "caixa", "cto_nome", "nome_cto"),
     "cto_port": ("porta", "porta_cto", "cto_porta"),
+    "opt_out": ("nao_enviar_whatsapp", "sem_whatsapp", "opt_out", "whatsapp_opt_out"),
 }
+YES = {"sim", "s", "1", "true", "x", "yes"}
 
 
 def _norm(header: str) -> str:
@@ -179,9 +181,9 @@ def _coord(value: str, lo: float, hi: float) -> float | None:
     return v
 
 
-def parse_csv(text: str) -> tuple[list[tuple[int, dict]], list[ImportError_], bool]:
-    """Linhas válidas, erros e se o arquivo traz a coluna de CTO (sem ela, a CTO de quem já
-    existe fica como está)."""
+def parse_csv(text: str) -> tuple[list[tuple[int, dict]], list[ImportError_], bool, bool]:
+    """Linhas válidas, erros e se o arquivo traz as colunas de CTO e de "não enviar WhatsApp"
+    (sem elas, o que já está no cadastro de quem existe fica como está)."""
     text = text.lstrip("﻿")
     first = text.split("\n", 1)[0]
     delimiter = ";" if first.count(";") > first.count(",") else ","
@@ -211,12 +213,13 @@ def parse_csv(text: str) -> tuple[list[tuple[int, dict]], list[ImportError_], bo
                 "address": get("address") or None, "district": get("district") or None, "city": get("city") or None,
                 "plan": get("plan") or None, "lat": _coord(get("lat"), -90, 90), "lon": _coord(get("lon"), -180, 180),
                 "cto": get("cto") or None, "cto_port": _port(get("cto_port")),
+                "opt_out": get("opt_out").lower() in YES,
             }))
         except ValueError as e:
             errors.append(ImportError_(line=line_no, error=str(e)))
     if len(rows) > 50_000:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "máximo de 50 mil clientes por arquivo")
-    return rows, errors, "cto" in index
+    return rows, errors, "cto" in index, "opt_out" in index
 
 
 def _port(value: str) -> int | None:
@@ -267,25 +270,27 @@ async def _link_ctos(db, rows: list[tuple[int, dict]], errors: list[ImportError_
 @router.post("/customers/import", response_model=ImportResult,
              summary="Importa clientes de um CSV (serial;nome;telefone;endereco;bairro;cidade;plano;latitude;longitude)")
 async def import_customers(body: ImportIn, user: Admin, db: TenantDb, request: Request) -> ImportResult:
-    rows, errors, has_cto = parse_csv(body.csv)
+    rows, errors, has_cto, has_opt_out = parse_csv(body.csv)
     if has_cto:
         rows = await _link_ctos(db, rows, errors)
         errors.sort(key=lambda e: e.line)
     cto_set = ", cto_id = EXCLUDED.cto_id, cto_port = EXCLUDED.cto_port" if has_cto else ""
+    if has_opt_out:
+        cto_set += ", whatsapp_opt_out = EXCLUDED.whatsapp_opt_out"
     created = updated = 0
     for _, r in rows:
         inserted = await db.fetchval(
             f"""
             INSERT INTO customers (tenant_id, onu_serial, code, name, phone, address, district, city, plan, lat, lon,
-                                   cto_id, cto_port)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                   cto_id, cto_port, whatsapp_opt_out)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
             ON CONFLICT (tenant_id, onu_serial) DO UPDATE SET
                 code = EXCLUDED.code, name = EXCLUDED.name, phone = EXCLUDED.phone, address = EXCLUDED.address,
                 district = EXCLUDED.district, city = EXCLUDED.city, plan = EXCLUDED.plan,
                 lat = EXCLUDED.lat, lon = EXCLUDED.lon{cto_set}, updated_at = now()
             RETURNING (xmax = 0)
             """, user.tenant_id, r["serial"], r["code"], r["name"], r["phone"], r["address"], r["district"],
-            r["city"], r["plan"], r["lat"], r["lon"], r.get("cto_id"), r.get("cto_port"))
+            r["city"], r["plan"], r["lat"], r["lon"], r.get("cto_id"), r.get("cto_port"), r["opt_out"])
         created += inserted
         updated += not inserted
     unmatched = await db.fetchval(
