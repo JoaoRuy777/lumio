@@ -39,6 +39,7 @@ import { MessagesPage } from "./pages/MessagesPage";
 import { MigrationPage } from "./pages/MigrationPage";
 import { MigrationsPage } from "./pages/MigrationsPage";
 import { ScriptsPage } from "./pages/ScriptsPage";
+import { SignalTrendPage } from "./pages/SignalTrendPage";
 import { AuditPage } from "./pages/AuditPage";
 import { Loading } from "./components/ui";
 
@@ -118,6 +119,7 @@ export function AppRoutes({ onLogout }: { onLogout: () => void }) {
         <Route path="alarms" element={<AlarmsPage />} />
         <Route path="alarms/:id" element={<MeGate>{(me) => <AlarmPage me={me} />}</MeGate>} />
         <Route path="reports" element={<ReportsPage />} />
+        <Route path="sinal-piorando" element={<SignalTrendPage />} />
         <Route path="mensagens" element={<MeGate>{(me) => <MessagesPage me={me} />}</MeGate>} />
         <Route path="notifications" element={<MeGate>{(me) => <NotificationsPage me={me} />}</MeGate>} />
         <Route path="users" element={<MeGate>{(me) => <UsersPage me={me} />}</MeGate>} />
@@ -177,7 +179,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     title: "Gestão",
     items: [
       { to: "/notifications", label: "Notificações", icon: "notifications" },
-      { to: "/mensagens", label: "Mensagens aos clientes", icon: "whatsapp" },
+      { to: "/mensagens", label: "Ativo", icon: "whatsapp" },
       { to: "/users", label: "Usuários", icon: "users" },
       { to: "/auditoria", label: "Auditoria", icon: "audit", adminOnly: true },
     ],

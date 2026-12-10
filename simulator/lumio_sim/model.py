@@ -92,8 +92,9 @@ class Olt:
     cli_password: str = "lumio123"
     authorized: dict[tuple[str, int], dict] = field(default_factory=dict)
     service_ports: set[tuple[str, int]] = field(default_factory=set)
-    line_profiles: set[int] = field(default_factory=lambda: {1, 10, 20})
-    srv_profiles: set[int] = field(default_factory=lambda: {1, 10, 20})
+    # perfis que existem na OLT (None: aceita qualquer número, como na demonstração)
+    line_profiles: set[int] | None = field(default_factory=lambda: {1, 10, 20})
+    srv_profiles: set[int] | None = field(default_factory=lambda: {1, 10, 20})
     cpu: float = 20.0
     cpu_target: float = 20.0
     temperature: float = 42.0
@@ -155,6 +156,12 @@ class Network:
                 cli_user=o.get("cli_user", "lumio"),
                 cli_password=o.get("cli_password", "lumio123"),
             )
+            for key in ("line_profiles", "srv_profiles"):
+                value = o.get(key, cfg.get("profiles"))
+                if value == "any":
+                    setattr(olt, key, None)
+                elif value is not None:
+                    setattr(olt, key, {int(v) for v in value})
             frame = int(o.get("frame", 0))
             fh = olt.vendor == "fiberhome"           # Fiberhome: PON e ONU contam a partir de 1
             for slot in o.get("slots", [1]):

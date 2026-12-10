@@ -148,7 +148,7 @@ export function MigrationPage({ me }: { me: Me }) {
                 ["Número da ONU", d.keep_onu_index ? "mantém quando livre" : "próximo livre"],
                 ["Descrição", d.description],
                 ["Aviso WhatsApp", d.notify_customers ? `sim, ${d.notify_before_h} h antes` : "não"],
-                ["Execução", d.execute_on_olt ? (d.remove_from_source ? "Lumio na OLT (e tira da origem)" : "Lumio na OLT") : "equipe na OLT"],
+                ["Execução", d.execute_on_olt ? (d.remove_from_source ? "Lumio na OLT (e desprovisiona da origem)" : "Lumio na OLT") : "equipe na OLT"],
               ] as const
             ).map(([k, v]) => (
               <div key={k} className="contents">
@@ -252,9 +252,9 @@ const EXEC: Record<MigrationItem["status"], [string, string]> = {
   skipped: ["Não enviada", "text-slate-500"],
 };
 const REMOVAL: Record<NonNullable<MigrationItem["removal"]>, [string, string]> = {
-  sent: ["tirando da origem…", "text-sky-700"],
-  done: ["tirada da origem", "text-emerald-700"],
-  failed: ["falhou ao tirar da origem", "text-red-700"],
+  sent: ["desprovisionando da origem…", "text-sky-700"],
+  done: ["desprovisionada da origem", "text-emerald-700"],
+  failed: ["falhou ao desprovisionar da origem", "text-red-700"],
 };
 
 function Execution({ item }: { item: MigrationItem }) {

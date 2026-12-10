@@ -85,11 +85,11 @@ export function ScriptsPage({ me }: { me: Me }) {
         <h1 className="text-2xl font-bold tracking-tight">Scripts de OLT</h1>
         <p className="mt-1 max-w-3xl text-sm text-slate-600">
           Os comandos que a Lumio manda à OLT, por SSH/Telnet, para{" "}
-          <b>provisionar</b> a ONU na OLT de destino e <b>tirar</b> da OLT de
-          origem nas migrações. Comece por um modelo da Lumio, ajuste ao padrão
-          da sua rede (VLAN, service-port, perfis) e marque como <b>padrão</b>{" "}
-          do fabricante. Cada OLT também pode escolher o seu script (OLTs &gt;
-          editar).
+          <b>provisionar</b> a ONU na OLT de destino e <b>desprovisionar</b> da
+          OLT de origem nas migrações. Comece por um modelo da Lumio, ajuste ao
+          padrão da sua rede (VLAN, service-port, perfis) e marque como{" "}
+          <b>padrão</b> do fabricante. Cada OLT também pode escolher o seu
+          script (OLTs &gt; editar).
         </p>
       </div>
 
@@ -142,11 +142,11 @@ export function ScriptsPage({ me }: { me: Me }) {
         />
       )}
 
-      <Card title="Scripts do provedor">
+      <Card title="Scripts Personalizados">
         <div className="p-4">
           {d.items.filter(show).length === 0 ? (
             <EmptyState
-              title={`Nenhum script próprio${vendor !== "all" ? ` para ${d.vendors[vendor]}` : ""}`}
+              title={`Nenhum script personalizado${vendor !== "all" ? ` para ${d.vendors[vendor]}` : ""}`}
               text="Enquanto isso, a Lumio usa os modelos abaixo. Use um deles como base para criar o seu."
             />
           ) : (
@@ -184,7 +184,7 @@ export function ScriptsPage({ me }: { me: Me }) {
                         {s.olts.length
                           ? s.olts.join(", ")
                           : s.is_default
-                            ? "todas sem script próprio"
+                            ? "todas sem script personalizado"
                             : "—"}
                       </td>
                       <td className={td}>
@@ -228,10 +228,9 @@ export function ScriptsPage({ me }: { me: Me }) {
       <Card title="Modelos da Lumio">
         <div className="p-4">
           <p className="mb-3 text-sm text-slate-600">
-            Usados quando o provedor não tem script próprio para o fabricante.
-            Seguem os manuais dos fabricantes:{" "}
-            <b>teste numa ONU de laboratório</b> antes de usar em produção,
-            porque o firmware pode mudar a sintaxe.
+            Usados quando não há script personalizado para o fabricante. Seguem
+            os manuais dos fabricantes: <b>teste numa ONU de laboratório</b>{" "}
+            antes de usar em produção, porque o firmware pode mudar a sintaxe.
           </p>
           <ul className="divide-y divide-slate-100">
             {d.builtins.filter(show).map((s) => (
@@ -251,7 +250,7 @@ export function ScriptsPage({ me }: { me: Me }) {
                   </Button>
                   {admin && (
                     <Button onClick={() => startFrom(s, true)}>
-                      Usar como base
+                      Usar como base para editar
                     </Button>
                   )}
                 </div>
@@ -460,7 +459,7 @@ function ScriptEditor({
           </div>
           {form.action === "remove" && (
             <Field
-              label="Não é erro ao tirar"
+              label="Não é erro ao desprovisionar"
               hint='ex.: "does not exist": a ONU já tinha saído da OLT'
             >
               <textarea

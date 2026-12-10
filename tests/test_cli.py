@@ -168,3 +168,15 @@ async def test_sessao_fiberhome_com_en_e_senha(protocol):
             assert error_in(gone, script["error_patterns"], []) == "ERR: the onu is not exist"
     finally:
         server.close()
+
+
+def test_demonstracao_aceita_qualquer_perfil():
+    net = network(profiles="any")
+    cli = HuaweiCli(net, net.olt("olt-b"))
+    cli.handle("enable"), cli.handle("config"), cli.handle("interface gpon 0/1")
+    add = "ont add 1 9 sn-auth HWTC00000099 omci ont-lineprofile-id 2 ont-srvprofile-id 2 desc \"x\""
+    assert "success: 1" in cli.handle(add)
+    strict = network()
+    cli = HuaweiCli(strict, strict.olt("olt-b"))
+    cli.handle("enable"), cli.handle("config"), cli.handle("interface gpon 0/1")
+    assert "line profile does not exist" in cli.handle(add)

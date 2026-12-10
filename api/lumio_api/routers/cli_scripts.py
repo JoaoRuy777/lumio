@@ -1,4 +1,4 @@
-"""Cadastro dos scripts que a Lumio manda à OLT (provisionar e tirar ONUs), por fabricante.
+"""Cadastro dos scripts que a Lumio manda à OLT (provisionar e desprovisionar ONUs), por fabricante.
 
 Os modelos da Lumio (cli_scripts.BUILTINS) servem de ponto de partida: o provedor
 copia, ajusta ao padrão da rede dele (VLAN, service-port, perfis) e marca como padrão
@@ -25,7 +25,7 @@ router = APIRouter(prefix="/cli-scripts", tags=["scripts de OLT"])
 Vendor = Literal["huawei", "fiberhome"]
 Action = Literal["provision", "remove"]
 VENDORS = {"huawei": "Huawei", "fiberhome": "Fiberhome"}
-ACTIONS = {"provision": "Provisionar ONU", "remove": "Tirar ONU da OLT"}
+ACTIONS = {"provision": "Provisionar", "remove": "Desprovisionar"}
 
 
 class ScriptBody(BaseModel):
@@ -33,7 +33,7 @@ class ScriptBody(BaseModel):
     commands: str = Field(min_length=1, max_length=8000, description="para cada ONU, com campos {serial}, {vlan}...")
     recover: str = Field("", max_length=2000, description="depois de um erro, para voltar ao modo de configuração")
     error_patterns: str = Field("", max_length=2000, description="texto que indica erro na resposta, um por linha")
-    ignore_patterns: str = Field("", max_length=2000, description="ao tirar da origem: o que não é erro")
+    ignore_patterns: str = Field("", max_length=2000, description="ao desprovisionar: o que não é erro")
 
     @model_validator(mode="after")
     def check_fields(self) -> "ScriptBody":
@@ -105,7 +105,7 @@ SELECT = """
 """
 
 
-@router.get("", response_model=ScriptsOut, summary="Scripts do provedor e os modelos da Lumio")
+@router.get("", response_model=ScriptsOut, summary="Scripts personalizados e os modelos da Lumio")
 async def list_scripts(user: User, db: TenantDb) -> ScriptsOut:
     rows = await db.fetch(SELECT + " ORDER BY c.vendor, c.action, c.name")
     return ScriptsOut(

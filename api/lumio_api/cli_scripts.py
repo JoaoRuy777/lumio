@@ -5,7 +5,7 @@ Um script tem cinco partes, uma linha por comando:
   - commands: para cada ONU, com campos como {serial}, {pon}, {vlan}
   - recover: depois de um erro, para voltar ao modo de configuração
   - error_patterns: texto que, numa linha da resposta, indica erro (maiúsculas não importam)
-  - ignore_patterns: ao tirar da origem, erros que não são erro ("não existe": já saiu)
+  - ignore_patterns: ao desprovisionar, erros que não são erro ("não existe": já saiu)
 
 Linhas começando com # são comentários (não vão para a OLT).
 """
@@ -73,7 +73,7 @@ BUILTINS: list[Script] = [
         "user-vlan {vlan_cliente} tag-transform translate",
         "return\nconfig", HUAWEI_ERRORS),
     Script(
-        "huawei-remove", "Huawei MA5600T/MA5800 — tirar da OLT", "huawei", "remove",
+        "huawei-remove", "Huawei MA5600T/MA5800 — desprovisionar", "huawei", "remove",
         "MA5600T, MA5608T, MA5683T, MA5800, EA5800",
         "enable\nconfig",
         "undo service-port port {porta_pon} ont {onu}\n"
@@ -95,7 +95,7 @@ BUILTINS: list[Script] = [
         "# cd ..",
         "cd ..", FH_ERRORS),
     Script(
-        "fiberhome-an5516-remove", "Fiberhome AN5516 — tirar da OLT", "fiberhome", "remove",
+        "fiberhome-an5516-remove", "Fiberhome AN5516 — desprovisionar", "fiberhome", "remove",
         "AN5516-01, AN5516-04, AN5516-06",
         "EN\n{senha}",
         "cd gpononu\n"
@@ -115,7 +115,7 @@ BUILTINS: list[Script] = [
         "# onu {onu} service-port 1 gemport {gemport} vlan {vlan}",
         "end\nconfig", FH_ERRORS),
     Script(
-        "fiberhome-an6000-remove", "Fiberhome AN6000 — tirar da OLT", "fiberhome", "remove",
+        "fiberhome-an6000-remove", "Fiberhome AN6000 — desprovisionar", "fiberhome", "remove",
         "AN6000-2, AN6000-7, AN6000-15, AN6000-17",
         "enable\nconfig",
         "interface gpon {slot}/{pon}\n"

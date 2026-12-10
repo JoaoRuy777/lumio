@@ -215,7 +215,8 @@ function NewMigration({ onCancel }: { onCancel: () => void }) {
     queryFn: () => api<CliScripts>("/cli-scripts"),
   });
   const [notes, setNotes] = useState("");
-  const [execute, setExecute] = useState(false);
+  // marcada sozinha quando a OLT de destino tem acesso SSH/Telnet, até o usuário mexer
+  const [executeChoice, setExecute] = useState<boolean | null>(null);
   const [removeSource, setRemoveSource] = useState(false);
   const [notice, setNotice] = useState<NoticeValue>(emptyNotice);
   const templates = useTemplates(notice.notify);
@@ -231,6 +232,7 @@ function NewMigration({ onCancel }: { onCancel: () => void }) {
   const dstPons = useQuery(ponsOf(target));
   const oltOf = (id: string) => olts.data?.items.find((o) => o.id === id);
   const oltName = (id: string) => oltOf(id)?.name ?? "";
+  const execute = executeChoice ?? Boolean(oltOf(target)?.has_cli);
   const srcOlt = oltOf(source);
   const dstOlt = oltOf(target);
   const provScript =
@@ -386,8 +388,8 @@ function NewMigration({ onCancel }: { onCancel: () => void }) {
               Migração entre fabricantes:{" "}
               <b>{VENDOR_LABEL[srcOlt.vendor] ?? srcOlt.vendor}</b> →{" "}
               <b>{VENDOR_LABEL[dstOlt.vendor] ?? dstOlt.vendor}</b>. A Lumio usa
-              o script de cada fabricante (provisiona no destino e tira da
-              origem) e recalcula o ID da ONU (
+              o script de cada fabricante (provisiona no destino e desprovisiona
+              da origem) e recalcula o ID da ONU (
               {fhTarget
                 ? "na Fiberhome começa em 1"
                 : "na Huawei vai de 0 a 127"}
@@ -603,6 +605,13 @@ function NewMigration({ onCancel }: { onCancel: () => void }) {
                 Desligado: a Lumio só planeja e acompanha; a equipe provisiona
                 na OLT como hoje.
               </span>
+              {!execute && target && (
+                <span className="mt-1 block rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800">
+                  Com esta opção desligada, a Lumio não manda nenhum comando à
+                  OLT: a migração fica esperando a equipe provisionar as ONUs no
+                  destino.
+                </span>
+              )}
             </span>
           </label>
           {execute && (
@@ -614,8 +623,8 @@ function NewMigration({ onCancel }: { onCancel: () => void }) {
                 onChange={(e) => setRemoveSource(e.target.checked)}
               />
               <span>
-                Tirar da OLT de origem depois que a ONU subir no destino (script
-                de retirada da origem)
+                Desprovisionar da OLT de origem depois que a ONU subir no
+                destino
               </span>
             </label>
           )}
@@ -632,7 +641,8 @@ function NewMigration({ onCancel }: { onCancel: () => void }) {
               )}
               {removeSource && remScript && (
                 <>
-                  {" · "}Tirar da {srcOlt?.name}: <b>{remScript.name}</b>
+                  {" · "}Desprovisionar na {srcOlt?.name}:{" "}
+                  <b>{remScript.name}</b>
                   {remScript.builtin ? " (modelo da Lumio)" : ""}
                 </>
               )}

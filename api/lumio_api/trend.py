@@ -33,6 +33,9 @@ TREND_SQL = f"""
     )
     SELECT n.id AS onu_id, n.serial, n.onu_index, n.rx_dbm, o.id AS olt_id, o.name AS olt_name, p.name AS pon,
            t.slope_db_day, t.points,
+           (SELECT c.id FROM customers c WHERE c.tenant_id = n.tenant_id AND c.onu_serial = n.serial LIMIT 1) AS customer_id,
+           (SELECT c.name FROM customers c WHERE c.tenant_id = n.tenant_id AND c.onu_serial = n.serial LIMIT 1)
+               AS customer_name,
            (n.rx_dbm - ({RX_LIMIT_DBM})) / (-t.slope_db_day) AS days_to_limit
     FROM t
     JOIN onus n ON n.id = t.onu_id

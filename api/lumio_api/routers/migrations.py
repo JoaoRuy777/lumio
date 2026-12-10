@@ -107,7 +107,7 @@ class MigrationIn(PlanIn):
         if self.ends_at <= datetime.now(timezone.utc):
             raise ValueError("o fim da janela já passou")
         if self.remove_from_source and not self.execute_on_olt:
-            raise ValueError("tirar da origem só vale quando a Lumio executa na OLT")
+            raise ValueError("desprovisionar da origem só vale quando a Lumio executa na OLT")
         return self
 
 

@@ -37,7 +37,7 @@ export function MessagesPage({ me }: { me: Me }) {
     <div className="space-y-5">
       <div>
         <p className="text-sm text-slate-500">Gestão</p>
-        <h1 className="text-2xl font-bold tracking-tight">Mensagens aos clientes</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Ativo</h1>
         <p className="mt-1 max-w-3xl text-sm text-slate-600">
           Avisos por WhatsApp aos clientes afetados por manutenções e migrações: um <b>antes</b> (horas antes do início) e um{" "}
           <b>ao finalizar</b>. O envio é pela API oficial da Meta (WhatsApp Business), pelo número cadastrado abaixo.

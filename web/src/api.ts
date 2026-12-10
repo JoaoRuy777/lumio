@@ -676,6 +676,8 @@ export interface AtRiskOnu {
   slope_db_day: number;
   points: number;
   days_to_limit: number;
+  customer_id?: string | null;
+  customer_name?: string | null;
 }
 
 // ------------------------------------------------------------------ manutenção programada

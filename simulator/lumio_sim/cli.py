@@ -109,9 +109,9 @@ class HuaweiCli:
             return "  Failure: The port does not exist"
         if not 0 <= ont <= 127:
             return "  Failure: The ONT ID is out of range"
-        if line not in self.olt.line_profiles:
+        if self.olt.line_profiles is not None and line not in self.olt.line_profiles:
             return "  Failure: The line profile does not exist"
-        if srv not in self.olt.srv_profiles:
+        if self.olt.srv_profiles is not None and srv not in self.olt.srv_profiles:
             return "  Failure: The service profile does not exist"
         if ont in pon.onus or (pon.name, ont) in self.olt.authorized:
             return "  Failure: The ONT ID has already existed"

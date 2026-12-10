@@ -368,7 +368,7 @@ export function OltForm({ olt, onSaved, onCancel }: Props) {
                   label={
                     action === "provision"
                       ? "Script para provisionar"
-                      : "Script para tirar da OLT"
+                      : "Script para desprovisionar"
                   }
                   hint="automático: o padrão do provedor para o fabricante, ou o modelo da Lumio"
                 >

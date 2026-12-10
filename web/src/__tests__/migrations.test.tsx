@@ -49,12 +49,12 @@ const script = (over: Partial<CliScript>): CliScript => ({
 });
 const scripts: CliScripts = {
   vendors: { huawei: "Huawei", fiberhome: "Fiberhome" },
-  actions: { provision: "Provisionar ONU", remove: "Tirar ONU da OLT" },
+  actions: { provision: "Provisionar", remove: "Desprovisionar" },
   fields: [{ name: "serial", help: "serial da ONU", example: "HWTC1A2B3C4D" }, { name: "vlan", help: "VLAN", example: "300" }],
   session_fields: [{ name: "senha", help: "senha", example: "••••" }],
   builtins: [
     script({ key: "huawei-provision", builtin: true, name: "Huawei MA5600T/MA5800 — provisionar", commands: "ont add {serial}" }),
-    script({ key: "fiberhome-an5516-remove", builtin: true, name: "Fiberhome AN5516 — tirar da OLT", vendor: "fiberhome", action: "remove", models: "AN5516-06", session_start: "EN\n{senha}", commands: "cd gpononu\nset whitelist phy_addr address {serial} action delete" }),
+    script({ key: "fiberhome-an5516-remove", builtin: true, name: "Fiberhome AN5516 — desprovisionar", vendor: "fiberhome", action: "remove", models: "AN5516-06", session_start: "EN\n{senha}", commands: "cd gpononu\nset whitelist phy_addr address {serial} action delete" }),
   ],
   items: [
     script({ id: "c1", name: "Huawei padrão", is_default: true, commands: "# vlan {gemport}\nont add {pon} {onu} sn-auth {serial} ont-lineprofile-id {perfil_linha}" }),
@@ -97,10 +97,10 @@ describe("migrações", () => {
     expect(within(form).queryByLabelText("Tipo da ONU")).toBeNull();          // destino Huawei não pede
     expect(within(form).getByText("ont-lineprofile-id · o script usa")).toBeInTheDocument();
     await userEvent.click(within(form).getByLabelText(/A Lumio executa na OLT de destino/));
-    await userEvent.click(within(form).getByLabelText(/Tirar da OLT de origem/));
+    await userEvent.click(within(form).getByLabelText(/Desprovisionar da OLT de origem/));
     const used = within(form).getByLabelText("Scripts da migração");
     expect(used).toHaveTextContent("Provisionar na Rural 01: Huawei padrão");
-    expect(used).toHaveTextContent("Tirar da Centro 01: Fiberhome AN5516 — tirar da OLT (modelo da Lumio)");
+    expect(used).toHaveTextContent("Desprovisionar na Centro 01: Fiberhome AN5516 — desprovisionar (modelo da Lumio)");
     await userEvent.click(within(form).getByRole("button", { name: "Ver plano" }));
 
     const view = await screen.findByRole("region", { name: "Plano da migração" });
@@ -161,9 +161,9 @@ describe("migrações", () => {
       { route: "/migracoes/m1" },
     );
     expect(await screen.findByText("Provisionada")).toBeInTheDocument();
-    expect(screen.getByText("tirada da origem")).toBeInTheDocument();
+    expect(screen.getByText("desprovisionada da origem")).toBeInTheDocument();
     expect(screen.getByText("ont add: Failure: SN already exists")).toBeInTheDocument();
-    expect(screen.getByText("Lumio na OLT (e tira da origem)")).toBeInTheDocument();
+    expect(screen.getByText("Lumio na OLT (e desprovisiona da origem)")).toBeInTheDocument();
     await userEvent.click(screen.getByText("ver resposta da OLT"));
     expect(screen.getByText(/success: 1/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Tentar de novo as que falharam" }));

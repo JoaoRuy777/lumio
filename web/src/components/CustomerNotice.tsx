@@ -68,7 +68,7 @@ export function CustomerNotice({
         <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
           Nenhuma conta de WhatsApp ativa. Cadastre em{" "}
           <a href="/mensagens" className="font-medium underline">
-            Mensagens aos clientes
+            Ativo
           </a>
           .
         </p>

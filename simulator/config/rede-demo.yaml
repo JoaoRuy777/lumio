@@ -7,6 +7,9 @@ base_port: 16101
 # lumio / senha lumio123 (cadastre em OLTs > editar > acesso SSH/Telnet, host "simulator").
 # Na demonstração, provisionar pela CLI uma ONU que está em outra OLT já "muda a fibra".
 auto_move_on_provision: true
+# Perfis de linha/serviço (ont-lineprofile-id / ont-srvprofile-id): na demonstração, qualquer número
+# existe. Para simular "perfil não existe", troque por uma lista, ex.: profiles: [1, 10, 20]
+profiles: any
 
 olts:
   - name: olt-centro          # 16101

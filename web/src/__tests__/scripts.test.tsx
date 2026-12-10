@@ -26,7 +26,7 @@ const script = (over: Partial<CliScript>): CliScript => ({
 
 const data: CliScripts = {
   vendors: { huawei: "Huawei", fiberhome: "Fiberhome" },
-  actions: { provision: "Provisionar ONU", remove: "Tirar ONU da OLT" },
+  actions: { provision: "Provisionar", remove: "Desprovisionar" },
   fields: [
     { name: "serial", help: "serial da ONU", example: "HWTC1A2B3C4D" },
     { name: "vlan", help: "VLAN de serviço", example: "300" },
@@ -34,7 +34,7 @@ const data: CliScripts = {
   session_fields: [{ name: "senha", help: "a senha da CLI", example: "••••" }],
   builtins: [
     script({ key: "huawei-provision", builtin: true, name: "Huawei MA5600T/MA5800 — provisionar", models: "MA5800", session_start: "enable\nconfig", commands: "ont add {serial}", error_patterns: "Failure" }),
-    script({ key: "fiberhome-an5516-remove", builtin: true, name: "Fiberhome AN5516 — tirar da OLT", vendor: "fiberhome", action: "remove", models: "AN5516-06", session_start: "EN\n{senha}", commands: "cd gpononu\nset whitelist phy_addr address {serial} action delete", error_patterns: "ERR", ignore_patterns: "not exist" }),
+    script({ key: "fiberhome-an5516-remove", builtin: true, name: "Fiberhome AN5516 — desprovisionar", vendor: "fiberhome", action: "remove", models: "AN5516-06", session_start: "EN\n{senha}", commands: "cd gpononu\nset whitelist phy_addr address {serial} action delete", error_patterns: "ERR", ignore_patterns: "not exist" }),
   ],
   items: [script({ id: "c1", name: "Huawei VLAN 300", is_default: true, olts: ["olt-centro"], commands: "ont add {serial}", updated_at: "2026-12-10T12:00:00Z" })],
 };
@@ -57,15 +57,15 @@ describe("scripts de OLT", () => {
     // filtro Fiberhome: só os modelos da Fiberhome
     await userEvent.click(screen.getByRole("button", { name: "Fiberhome" }));
     expect(screen.queryByText("Huawei VLAN 300")).toBeNull();
-    expect(screen.getByText("Nenhum script próprio para Fiberhome")).toBeInTheDocument();
+    expect(screen.getByText("Nenhum script personalizado para Fiberhome")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Ver comandos" }));
     expect(screen.getByText(/set whitelist phy_addr/)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Usar como base" }));
+    await userEvent.click(screen.getByRole("button", { name: "Usar como base para editar" }));
     const form = screen.getByRole("form", { name: "Script de OLT" });
-    expect(within(form).getByLabelText("Nome")).toHaveValue("Fiberhome AN5516 — tirar da OLT (cópia)");
+    expect(within(form).getByLabelText("Nome")).toHaveValue("Fiberhome AN5516 — desprovisionar (cópia)");
     expect(within(form).getByLabelText("Fabricante")).toHaveValue("fiberhome");
-    expect(within(form).getByLabelText(/Não é erro ao tirar/)).toHaveValue("not exist");
+    expect(within(form).getByLabelText(/Não é erro ao desprovisionar/)).toHaveValue("not exist");
     expect(within(form).getByLabelText(/Padrão para Fiberhome/)).toBeChecked();      // ainda não tem padrão
 
     const commands = within(form).getByLabelText(/Comandos para cada ONU/);
@@ -79,7 +79,7 @@ describe("scripts de OLT", () => {
     await userEvent.click(within(form).getByRole("button", { name: "Salvar script" }));
     await waitFor(() => expect(calls.some((c) => c.key === "POST /cli-scripts")).toBe(true));
     expect(calls.find((c) => c.key === "POST /cli-scripts")!.body).toMatchObject({
-      name: "Fiberhome AN5516 — tirar da OLT (cópia)",
+      name: "Fiberhome AN5516 — desprovisionar (cópia)",
       vendor: "fiberhome",
       action: "remove",
       session_start: "EN\n{senha}",
