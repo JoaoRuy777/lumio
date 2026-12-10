@@ -1,8 +1,8 @@
 """Executa as migrações na OLT: provisiona cada ONU na OLT de destino (e, se pedido,
 tira da origem depois que ela chegou), pela linha de comando (SSH ou Telnet).
 
-Os pedidos vêm da API (lumio_claim_migration_items) junto com os comandos de
-reinício; uma conexão por OLT a cada rodada.
+Os pedidos vêm da API com os comandos já preenchidos (script do fabricante, cadastrado
+em "Scripts de OLT"); uma conexão por OLT a cada rodada.
 """
 
 from __future__ import annotations
@@ -13,9 +13,22 @@ from itertools import groupby
 import httpx
 
 from .cli import CliError, CliSession
-from .vendors import huawei_cli
 
 log = logging.getLogger("lumio_collector.migrations")
+
+
+def error_in(output: str, patterns: list[str], ignore: list[str]) -> str | None:
+    """A primeira linha da resposta com um texto de erro do script (None: a OLT aceitou).
+
+    `ignore`: ao tirar da origem, erros que não contam ("não existe": alguém já tirou).
+    """
+    pats = [p.lower() for p in patterns]
+    skip = [p.lower() for p in ignore]
+    for line in output.splitlines():
+        low = line.lower()
+        if any(p in low for p in pats) and not any(p in low for p in skip):
+            return line.strip()
+    return None
 
 
 class MigrationExecutor:
@@ -37,19 +50,12 @@ class MigrationExecutor:
         return len(items)
 
     async def _olt(self, items: list[dict]) -> None:
+        """Uma conexão por OLT; os comandos já vêm preenchidos pela API (script do fabricante)."""
         first = items[0]
-        if (first.get("vendor") or "huawei") != "huawei":
-            for i in items:
-                await self._result(i, False, f"execução pela CLI ainda só para Huawei (OLT {first['olt_name']})", "")
-            return
-        if not first.get("cli_user") or not first.get("cli_password"):
-            for i in items:
-                await self._result(i, False, f"cadastre o acesso SSH/Telnet da OLT {first['olt_name']} (OLTs > editar)", "")
-            return
         try:
             async with CliSession(first["host"], first.get("cli_port"), first["cli_protocol"], first["cli_user"],
                                   first["cli_password"], timeout=self.timeout) as cli:
-                for c in huawei_cli.SESSION_START:
+                for c in first["session_start"]:
                     await cli.run(c)
                 for n, item in enumerate(items):
                     try:
@@ -61,7 +67,7 @@ class MigrationExecutor:
                         return
                     await self._result(item, ok, error, output)
                     if not ok:
-                        for c in huawei_cli.RECOVER:
+                        for c in item["recover"]:
                             await cli.run(c)
         except CliError as e:
             for i in items:
@@ -69,18 +75,14 @@ class MigrationExecutor:
 
     async def _item(self, cli: CliSession, item: dict) -> tuple[bool, str | None, str]:
         removing = item["action"] == "remove"
-        try:
-            commands = huawei_cli.remove(item) if removing else huawei_cli.provision(item)
-        except ValueError as e:
-            return False, str(e), ""
         transcript = []
-        for command in commands:
+        for command in item["commands"]:
             out = await cli.run(command)
             transcript.append(f"> {command}\n{out}".rstrip())
-            if error := huawei_cli.error_in(out, removing=removing):
-                return False, f"{command.split()[0]} {command.split()[1]}: {error}", "\n".join(transcript)
-        log.info("%s %s na %s %s ONU %s: ok", "retirada" if removing else "provisionada", item["serial"],
-                 item["olt_name"], item["pon"], item["onu_index"])
+            if error := error_in(out, item["error_patterns"], item["ignore_patterns"] if removing else []):
+                return False, f"{' '.join(command.split()[:2])}: {error}", "\n".join(transcript)
+        log.info("%s %s na %s %s ONU %s (script %s): ok", "retirada" if removing else "provisionada", item["serial"],
+                 item["olt_name"], item["pon"], item["onu_index"], item["script_name"])
         return True, None, "\n".join(transcript)
 
     async def _result(self, item: dict, ok: bool, error: str | None, output: str) -> None:

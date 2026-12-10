@@ -70,10 +70,10 @@ async def test_plano_valida_e_aloca_posicoes(client, two, pool, lab):
         resp = await client.post("/api/migrations/preview", headers=h, json={**plan, **change})
         assert resp.status_code == 422 and msg in resp.text, resp.text
 
-    # executar na OLT exige perfis e VLAN
+    # executar na OLT exige o acesso CLI (e o que o script usa: perfis, VLAN; ver o teste de execução)
     body = {**plan, "name": "Centro -> Rural", "starts_at": iso(60), "ends_at": iso(180), "execute_on_olt": True}
     resp = await client.post("/api/migrations", headers=h, json=body)
-    assert resp.status_code == 422 and "perfil de linha" in resp.text and "VLAN" in resp.text
+    assert resp.status_code == 422 and "acesso SSH/Telnet" in resp.text
 
     # a mesma PON não entra em duas migrações abertas
     created = await client.post("/api/migrations", headers=h, json={**body, "execute_on_olt": False})
@@ -203,6 +203,8 @@ async def test_lumio_executa_na_olt_por_telnet_e_ssh(app, client, two, pool, lab
         saved = (await client.patch(f"/api/olts/{two['dst']}", headers=h, json={
             "cli_protocol": "ssh", "cli_port": dst.ssh_port, "cli_user": "lumio", "cli_password": "errada"})).json()
         assert saved["olt"]["has_cli"] and "errada" not in str(saved)
+        resp = await client.post("/api/migrations", headers=h, json={**body, "line_profile_id": None, "vlan": None})
+        assert resp.status_code == 422 and "perfil de linha" in resp.text and "VLAN" in resp.text, resp.text
         m = (await client.post("/api/migrations", headers=h, json=body)).json()
         assert await executor.run_once() == 8           # a janela já começou: entra em andamento sozinha
         d = (await client.get(f"/api/migrations/{m['id']}", headers=h)).json()

@@ -1,8 +1,9 @@
 from ..snmp import Oid
 from .base import Driver
+from .fiberhome import FiberhomeDriver
 from .huawei import HuaweiDriver
 
-DRIVERS: dict[str, Driver] = {"huawei": HuaweiDriver()}
+DRIVERS: dict[str, Driver] = {"huawei": HuaweiDriver(), "fiberhome": FiberhomeDriver()}
 
 
 def detect(sys_object_id: Oid) -> Driver | None:

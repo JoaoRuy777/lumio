@@ -17,11 +17,12 @@ def free_udp_port() -> int:
         return s.getsockname()[1]
 
 
-def small_config(ports: list[int]) -> dict:
+def small_config(ports: list[int], vendors: list[str] | None = None) -> dict:
     return {
         "seed": 7,
         "olts": [
-            {"name": f"olt-{i + 1}", "host": "127.0.0.1", "port": p, "slots": [1], "ports_per_slot": 2, "onus_per_port": 8}
+            {"name": f"olt-{i + 1}", "host": "127.0.0.1", "port": p, "slots": [1], "ports_per_slot": 2, "onus_per_port": 8,
+             "vendor": (vendors or [])[i] if i < len(vendors or []) else "huawei"}
             for i, p in enumerate(ports)
         ],
     }
@@ -30,8 +31,8 @@ def small_config(ports: list[int]) -> dict:
 class Lab:
     """Simulador + coletor rodando no mesmo processo, em portas livres."""
 
-    def __init__(self, n_olts: int = 2):
-        self.network = Network.from_config(small_config([free_udp_port() for _ in range(n_olts)]))
+    def __init__(self, n_olts: int = 2, vendors: list[str] | None = None):
+        self.network = Network.from_config(small_config([free_udp_port() for _ in range(n_olts)], vendors))
         self.trap_port = free_udp_port()
         self.traps = TrapSender(self.network, [("127.0.0.1", self.trap_port)])
         self.sink = MemorySink()

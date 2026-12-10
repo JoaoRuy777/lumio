@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from lumio_worker import messages
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .. import cli_scripts as cs
 from ..audit import audit
 from ..db import system_tx
 from ..deps import Admin, TenantDb, User, cipher, pool, service_auth
@@ -78,6 +79,8 @@ class MigrationIn(PlanIn):
     user_vlan: int | None = Field(None, ge=1, le=4094, description="VLAN do cliente (user-vlan)")
     gemport: int = Field(1, ge=0, le=1023)
     description: str = Field("{cliente}", max_length=64, description="descrição da ONU; {cliente} e {serial}")
+    onu_type: str | None = Field(None, max_length=40, pattern=r"^[\w.\-]+$",
+                                 description="tipo da ONU (Fiberhome: HG6145D, 5506-04-F1...)")
     execute_on_olt: bool = False             # a Lumio manda os comandos à OLT de destino
     remove_from_source: bool = False         # e tira as ONUs da origem depois que chegarem
     notes: str | None = Field(None, max_length=2000)
@@ -103,13 +106,6 @@ class MigrationIn(PlanIn):
             raise ValueError("a janela pode durar no máximo 7 dias")
         if self.ends_at <= datetime.now(timezone.utc):
             raise ValueError("o fim da janela já passou")
-        if self.execute_on_olt:
-            missing = [label for label, v in (("perfil de linha", self.line_profile_id),
-                                              ("perfil de serviço", self.srv_profile_id)) if v is None]
-            if self.vlan is None and any(p.vlan is None for p in self.pairs):
-                missing.append("VLAN")
-            if missing:
-                raise ValueError("para executar na OLT, informe: " + ", ".join(missing))
         if self.remove_from_source and not self.execute_on_olt:
             raise ValueError("tirar da origem só vale quando a Lumio executa na OLT")
         return self
@@ -151,8 +147,12 @@ class PlanOut(BaseModel):
 
 
 async def _plan(db: asyncpg.Connection, body: PlanIn) -> PlanOut:
-    olts = {r["id"]: r["name"] for r in await db.fetch(
-        "SELECT id, name FROM olts WHERE id = ANY($1::uuid[])", [body.source_olt_id, body.target_olt_id])}
+    rows = await db.fetch("SELECT id, name, vendor FROM olts WHERE id = ANY($1::uuid[])",
+                          [body.source_olt_id, body.target_olt_id])
+    olts = {r["id"]: r["name"] for r in rows}
+    # ID da ONU na PON: Huawei 0-127, Fiberhome 1-128
+    first = 1 if any(r["id"] == body.target_olt_id and r["vendor"] == "fiberhome" for r in rows) else 0
+    valid = range(first, first + ONUS_PER_PON)
     if len(olts) < 2:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "OLT não encontrada")
     pon_ids = [p.source_pon_id for p in body.pairs] + [p.target_pon_id for p in body.pairs]
@@ -207,8 +207,8 @@ async def _plan(db: asyncpg.Connection, body: PlanIn) -> PlanOut:
             if r["serial"] in seen:
                 continue
             seen.add(r["serial"])
-            index = r["onu_index"] if body.keep_onu_index and r["onu_index"] not in used else \
-                next((i for i in range(ONUS_PER_PON) if i not in used), None)
+            index = r["onu_index"] if body.keep_onu_index and r["onu_index"] in valid and r["onu_index"] not in used \
+                else next((i for i in valid if i not in used), None)
             if index is None:
                 errors.append(f"a PON {dst['name']} da {olts[body.target_olt_id]} não tem posição livre "
                               f"para todas as ONUs (máximo {ONUS_PER_PON})")
@@ -330,6 +330,7 @@ class MigrationDetail(MigrationSummary):
     gemport: int
     keep_onu_index: bool
     description: str
+    onu_type: str | None = None
     remove_from_source: bool
     notes: str | None
     whatsapp_account_id: UUID | None
@@ -398,7 +399,7 @@ async def _detail(db: asyncpg.Connection, migration_id: UUID) -> MigrationDetail
         windows.append(MigrationWindow(**data))
     summary = _summary(m).model_dump()
     extra = {k: m[k] for k in ("line_profile_id", "srv_profile_id", "vlan", "user_vlan", "gemport", "keep_onu_index",
-                               "description", "remove_from_source", "notes")}
+                               "description", "remove_from_source", "notes", "onu_type")}
     notify = {k: (w0[k] if w0 else None) for k in ("whatsapp_account_id", "msg_before", "msg_after")}
     return MigrationDetail(**summary, **extra, **notify, notify_before_h=w0["notify_before_h"] if w0 else 24,
                            pairs=pairs, items=items, windows=windows)
@@ -410,6 +411,22 @@ async def get_migration(migration_id: UUID, user: User, db: TenantDb) -> Migrati
 
 
 # ------------------------------------------------------------------ ações
+
+async def script_for(db, olt_id: UUID, action: str) -> dict | cs.Script | None:
+    """O script que a OLT usa: o escolhido nela, o padrão do provedor, ou o modelo da Lumio."""
+    col = "provision_script_id" if action == "provision" else "remove_script_id"
+    row = await db.fetchrow(
+        f"SELECT c.* FROM olts o JOIN cli_scripts c ON c.vendor = o.vendor AND c.action = $2 "
+        f"AND (c.id = o.{col} OR (o.{col} IS NULL AND c.is_default)) WHERE o.id = $1 LIMIT 1", olt_id, action)
+    if row is not None:
+        return dict(row)
+    olt = await db.fetchrow("SELECT vendor, model FROM olts WHERE id = $1", olt_id)
+    return cs.builtin_for(olt and olt["vendor"], olt and olt["model"], action)
+
+
+def script_name(script) -> str:
+    return script["name"] if isinstance(script, dict) else script.name
+
 
 @router.post("", response_model=MigrationDetail, status_code=status.HTTP_201_CREATED,
              summary="Cria a migração (plano + janelas de manutenção + avisos aos clientes)")
@@ -426,6 +443,21 @@ async def create_migration(body: MigrationIn, user: Admin, db: TenantDb, request
         if missing := [o["name"] for o in olts if not o["has_cli"]]:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                                 "cadastre o acesso SSH/Telnet da OLT " + " e da ".join(missing) + " (OLTs > editar)")
+        script = await script_for(db, body.target_olt_id, "provision")
+        has_vlan = True if body.vlan is not None or all(p.vlan for p in body.pairs) else None
+        given = {"perfil_linha": body.line_profile_id, "perfil_servico": body.srv_profile_id, "vlan": has_vlan,
+                 "vlan_cliente": has_vlan, "gemport": body.gemport, "tipo_onu": body.onu_type}
+        remove = await script_for(db, body.source_olt_id, "remove") if body.remove_from_source else None
+        if script is None or (body.remove_from_source and remove is None):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                "não há script para o fabricante desta OLT (cadastre em Scripts de OLT)")
+        needed = cs.requirements(script)
+        if remove is not None:
+            needed += [f for f in cs.requirements(remove) if f not in needed]
+        if missing := [cs.FIELD_LABEL[f] for f in needed if given.get(f) is None]:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                "para executar na OLT, informe: " + ", ".join(missing)
+                                + f" (o script {script_name(script)!r} usa)")
     if body.whatsapp_account_id and not await db.fetchval("SELECT 1 FROM whatsapp_accounts WHERE id = $1",
                                                           body.whatsapp_account_id):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "conta de WhatsApp não encontrada")
@@ -436,12 +468,12 @@ async def create_migration(body: MigrationIn, user: Admin, db: TenantDb, request
         """
         INSERT INTO olt_migrations (tenant_id, name, source_olt_id, target_olt_id, starts_at, ends_at, line_profile_id,
             srv_profile_id, vlan, user_vlan, gemport, keep_onu_index, description, execute_on_olt, remove_from_source,
-            notes, created_by)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id
+            notes, created_by, onu_type)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id
         """, user.tenant_id, body.name.strip(), body.source_olt_id, body.target_olt_id, body.starts_at, body.ends_at,
         body.line_profile_id, body.srv_profile_id, body.vlan, body.user_vlan, body.gemport, body.keep_onu_index,
         body.description.strip() or "{cliente}", body.execute_on_olt, body.remove_from_source,
-        (body.notes or "").strip() or None, user.user_id)
+        (body.notes or "").strip() or None, user.user_id, body.onu_type)
     await db.executemany(
         "INSERT INTO olt_migration_pons (migration_id, tenant_id, source_pon_id, target_pon_id, vlan) "
         "VALUES ($1, $2, $3, $4, $5)",
@@ -561,28 +593,27 @@ async def cancel_migration(migration_id: UUID, user: Admin, db: TenantDb, reques
 # ------------------------------------------------------------------ coletor
 
 class CollectorItem(BaseModel):
+    """Uma ONU para o coletor: onde conectar e os comandos já preenchidos."""
     id: UUID
     action: Literal["provision", "remove"]
     migration_id: UUID
     migration_name: str
     serial: str
-    customer_name: str | None
     olt_id: UUID
     olt_name: str
     host: str | None
-    vendor: str | None
     cli_protocol: str
     cli_port: int | None
-    cli_user: str | None
-    cli_password: str | None
+    cli_user: str
+    cli_password: str
     pon: str
     onu_index: int
-    line_profile_id: int | None
-    srv_profile_id: int | None
-    vlan: int | None
-    user_vlan: int | None
-    gemport: int | None
-    description: str | None
+    script_name: str
+    session_start: list[str]
+    commands: list[str]
+    recover: list[str]
+    error_patterns: list[str]
+    ignore_patterns: list[str]
 
 
 class ItemResult(BaseModel):
@@ -595,12 +626,32 @@ class ItemResult(BaseModel):
 @internal.post("/claim", response_model=list[CollectorItem],
                summary="Pega as ONUs a provisionar (ou tirar da origem), com o acesso CLI decifrado")
 async def claim_items(request: Request) -> list[CollectorItem]:
+    out, failed = [], []
     async with system_tx(pool(request)) as conn:
         rows = await conn.fetch("SELECT * FROM lumio_claim_migration_items()")
     c = cipher(request)
-    return [CollectorItem(**{k: r[k] for k in CollectorItem.model_fields if k in r.keys()},
-                          cli_password=c.decrypt(r["cli_password_enc"]) if r["cli_password_enc"] else None)
-            for r in rows]
+    for r in rows:
+        script = ({**dict(r), "name": r["script_name"]} if r["script_name"]
+                  else cs.builtin_for(r["vendor"], r["model"], r["action"]))
+        try:
+            if not r["cli_user"] or not r["cli_password_enc"]:
+                raise ValueError(f"cadastre o acesso SSH/Telnet da OLT {r['olt_name']} (OLTs > editar)")
+            if not r["host"]:
+                raise ValueError(f"a OLT {r['olt_name']} está sem endereço")
+            if script is None:
+                raise ValueError(f"não há script para {r['vendor']} (cadastre em Scripts de OLT)")
+            password = c.decrypt(r["cli_password_enc"])
+            ready = cs.render(script, dict(r), password)
+        except ValueError as e:
+            failed.append((r["id"], r["action"], str(e)))
+            continue
+        out.append(CollectorItem(**{k: r[k] for k in CollectorItem.model_fields if k in r.keys() and k not in ready},
+                                 cli_password=password, **ready))
+    if failed:       # não dá para mandar à OLT: já volta como falha, com o motivo
+        async with system_tx(pool(request)) as conn:
+            for item_id, action, error in failed:
+                await conn.execute("SELECT lumio_finish_migration_item($1, $2, false, $3, '')", item_id, action, error)
+    return out
 
 
 @internal.post("/items/{item_id}/result", status_code=status.HTTP_204_NO_CONTENT,

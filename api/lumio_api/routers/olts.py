@@ -49,6 +49,13 @@ def to_out(row: asyncpg.Record) -> OltOut:
     return OltOut(**data, collection_status=collection_status(row))
 
 
+async def _check_scripts(db: asyncpg.Connection, *ids) -> None:
+    """Script de outro provedor não passa (o RLS não o enxerga)."""
+    for script_id in ids:
+        if script_id and not await db.fetchval("SELECT 1 FROM cli_scripts WHERE id = $1", script_id):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "script não encontrado")
+
+
 async def _get(db: asyncpg.Connection, olt_id: UUID) -> asyncpg.Record:
     row = await db.fetchrow(OLT_SELECT + " WHERE o.id = $1", olt_id)
     if row is None:
@@ -110,6 +117,7 @@ async def test_connection(body: SnmpAccess, user: User, request: Request) -> Con
 @router.post("", response_model=OltSaved, status_code=status.HTTP_201_CREATED,
              summary="Cadastra a OLT e já descobre as portas PON e as ONUs")
 async def create_olt(body: OltCreate, user: Admin, db: TenantDb, request: Request) -> OltSaved:
+    await _check_scripts(db, body.provision_script_id, body.remove_script_id)
     usage = await _usage(db, lock=True)
     if usage.used >= usage.limit:
         raise HTTPException(status.HTTP_403_FORBIDDEN,
@@ -118,12 +126,16 @@ async def create_olt(body: OltCreate, user: Admin, db: TenantDb, request: Reques
         olt_id = await db.fetchval(
             "INSERT INTO olts (tenant_id, name, host, snmp_port, community_enc, status_interval_s, "
             "optical_interval_s, enabled, lat, lon, community_write_enc, cli_protocol, cli_port, cli_user, "
-            "cli_password_enc) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
+            "cli_password_enc, provision_script_id, remove_script_id) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id",
             user.tenant_id, body.name.strip(), body.host, body.snmp_port, cipher(request).encrypt(body.community),
             body.status_interval_s, body.optical_interval_s, body.enabled, body.lat, body.lon,
             cipher(request).encrypt(body.community_write) if body.community_write else None,
             body.cli_protocol, body.cli_port, (body.cli_user or "").strip() or None,
-            cipher(request).encrypt(body.cli_password) if body.cli_password else None)
+            cipher(request).encrypt(body.cli_password) if body.cli_password else None,
+            body.provision_script_id, body.remove_script_id)
+    except asyncpg.ForeignKeyViolationError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "script não encontrado")
     except asyncpg.UniqueViolationError:
         raise HTTPException(status.HTTP_409_CONFLICT, f"já existe uma OLT chamada {body.name!r}")
     discovery = await _discover(request, db, olt_id, user.tenant_id, body.host, body.snmp_port, body.community)
@@ -158,6 +170,11 @@ async def update_olt(olt_id: UUID, body: OltUpdate, user: Admin, db: TenantDb, r
         changes["cli_user"] = changes["cli_user"].strip() or None
         if changes["cli_user"] is None:          # apagou o usuário: apaga o acesso inteiro
             changes["cli_password_enc"] = None
+    for key in ("provision_script_id", "remove_script_id"):
+        if changes.get(key) == "":
+            changes[key] = None                  # volta ao automático
+        elif key in changes:
+            await _check_scripts(db, changes[key])
     if "name" in changes:
         changes["name"] = changes["name"].strip()
     if changes:
@@ -165,6 +182,8 @@ async def update_olt(olt_id: UUID, body: OltUpdate, user: Admin, db: TenantDb, r
         sets = ", ".join(f"{c} = ${i}" for i, c in enumerate(cols, 2))
         try:
             await db.execute(f"UPDATE olts SET {sets} WHERE id = $1", olt_id, *(changes[c] for c in cols))
+        except asyncpg.ForeignKeyViolationError:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "script não encontrado")
         except asyncpg.UniqueViolationError:
             raise HTTPException(status.HTTP_409_CONFLICT, f"já existe uma OLT chamada {changes['name']!r}")
 

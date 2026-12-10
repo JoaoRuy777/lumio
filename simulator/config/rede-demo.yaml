@@ -1,4 +1,4 @@
-# Rede da demonstração (docker-compose.coleta.yml): 5 OLTs Huawei, 320 ONUs.
+# Rede da demonstração (docker-compose.coleta.yml): 5 OLTs Huawei e 1 Fiberhome, 352 ONUs.
 # Cadastre no painel com endereço "simulator", community "public" e as portas
 # abaixo. Casos críticos prontos: python -m lumio_sim.demo (veja o README).
 seed: 42
@@ -48,3 +48,14 @@ olts:
     onus_per_port: 16
     ssh_port: 22105
     cli_port: 23105
+
+  # Fiberhome AN5516 (PON "slot/pon", ONU a partir de 1): para testar migração Fiberhome -> Huawei.
+  # CLI: Telnet 23106 / SSH 22106, usuário lumio, senha lumio123 (o EN pede a mesma senha).
+  - name: olt-fiberhome       # 16106
+    vendor: fiberhome
+    model: AN5516-06
+    slots: [1]
+    ports_per_slot: 2
+    onus_per_port: 16
+    ssh_port: 22106
+    cli_port: 23106

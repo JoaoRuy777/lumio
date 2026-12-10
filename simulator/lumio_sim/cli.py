@@ -1,4 +1,4 @@
-"""Linha de comando Huawei (MA5800) do simulador, por Telnet e SSH.
+"""Linha de comando do simulador (Huawei MA5800 e Fiberhome AN5516), por Telnet e SSH.
 
 Só o que a Lumio usa para migrar clientes: enable, config, interface gpon, ont add,
 ont delete, service-port e undo service-port, com as respostas e os erros de uma OLT
@@ -155,12 +155,107 @@ class HuaweiCli:
         return ""
 
 
-BANNER = "\n  Huawei Integrated Access Software (MA5800) - simulador Lumio\n"
+WHITELIST = re.compile(r"^set whitelist phy_addr address (\S+) password (\S+) action (add|delete) slot (\d+) "
+                       r"pon (\d+) onu (\d+)(?: type (\S+))?$", re.IGNORECASE)
+
+
+class FiberhomeCli:
+    """CLI da Fiberhome AN5516: User> -> EN (senha) -> Admin# -> cd gpononu -> whitelist."""
+
+    def __init__(self, network: Network, olt: Olt):
+        self.network, self.olt = network, olt
+        self.mode = "user"
+        self.pending: str | None = None     # "password": esperando a senha do EN
+        self.closed = False
+        self.events: list[Event] = []
+
+    @property
+    def prompt(self) -> str:
+        return {"user": "User>", "admin": "Admin#", "gpononu": "Admin\\gpononu#", "onu": "Admin\\onu#"}[self.mode]
+
+    def handle(self, line: str) -> str:
+        line = " ".join(line.strip().split())
+        if self.pending == "password":
+            self.pending = None
+            if line == self.olt.cli_password:
+                self.mode = "admin"
+                return ""
+            return "  Password error!"
+        if not line:
+            return ""
+        changed = self.network.version
+        out = self._dispatch(line)
+        if self.network.version != changed:
+            log.info("%s CLI: %s", self.olt.name, line)
+        return out
+
+    def _dispatch(self, line: str) -> str:
+        if line.lower() in ("quit", "exit", "logout"):
+            if self.mode in ("user", "admin"):
+                self.closed = True
+            self.mode = "admin" if self.mode in ("gpononu", "onu") else self.mode
+            return ""
+        if self.mode == "user":
+            if line.upper() == "EN":
+                self.pending = "password"
+                return "Password:"
+            return "  Unknown command."
+        if line == "cd ..":
+            self.mode = "admin"
+            return ""
+        if line in ("cd gpononu", "cd onu"):
+            self.mode = line[3:]
+            return ""
+        if self.mode == "gpononu" and (m := WHITELIST.match(line)):
+            serial, _, action, slot, port, onu, onu_type = m.groups()
+            return self._whitelist(serial.upper(), action.lower(), f"{slot}/{port}", int(onu), onu_type)
+        if self.mode == "onu" and line.startswith("set "):
+            return "  set ok!"
+        return "  Unknown command."
+
+    def _whitelist(self, serial: str, action: str, pon_name: str, onu: int, onu_type: str | None) -> str:
+        pon = self.olt.pons.get(pon_name)
+        if pon is None:
+            return "  ERR: slot or pon not exist"
+        if not 1 <= onu <= 128:
+            return "  ERR: onu id out of range"
+        if action == "delete":
+            if onu not in pon.onus and (pon_name, onu) not in self.olt.authorized:
+                return "  ERR: the onu is not exist"
+            pon.onus.pop(onu, None)
+            self.olt.authorized.pop((pon_name, onu), None)
+            self.network.version += 1
+            return "  set whitelist ok!"
+        if not onu_type:
+            return "  ERR: please input onu type"
+        if onu in pon.onus or (pon_name, onu) in self.olt.authorized:
+            return "  ERR: onu id already used"
+        here = [u for p in self.olt.pons.values() for u in p.onus.values() if u.serial == serial]
+        if here or any(c["serial"] == serial for c in self.olt.authorized.values()):
+            return "  ERR: the phy_addr already exists"
+        self.olt.authorized[(pon_name, onu)] = {"serial": serial, "type": onu_type}
+        self.network.version += 1
+        if self.network.auto_move and (where := self.network.find_serial(serial)):
+            olt, src_pon, src_ont = where
+            self.events += self.network.move_onus(olt, src_pon, self.olt.name, pon_name, onus=[src_ont],
+                                                  target_onus=[onu])
+            self.network.version += 1
+        return "  set whitelist ok!"
+
+
+BANNERS = {"huawei": "\n  Huawei Integrated Access Software (MA5800) - simulador Lumio\n",
+           "fiberhome": "\n  Welcome to FiberHome AN5516 - simulador Lumio\n"}
+# pedido de usuário/senha no Telnet
+LOGIN = {"huawei": ("\n>>User name:", ">>User password:"), "fiberhome": ("\nLogin: ", "Password: ")}
+
+
+def make_cli(network: Network, olt: Olt):
+    return FiberhomeCli(network, olt) if olt.vendor == "fiberhome" else HuaweiCli(network, olt)
 
 
 async def _session(network: Network, olt: Olt, traps, read_line, write) -> None:
-    cli = HuaweiCli(network, olt)
-    write(BANNER + "\n" + cli.prompt + " ")
+    cli = make_cli(network, olt)
+    write(BANNERS.get(olt.vendor, BANNERS["huawei"]) + "\n" + cli.prompt + " ")
     while not cli.closed:
         line = await read_line()
         if line is None:
@@ -201,9 +296,10 @@ async def start_telnet(network: Network, olt: Olt, traps=None, host: str = "0.0.
     async def client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         write = lambda text: writer.write(text.replace("\n", "\r\n").encode())       # noqa: E731
         try:
-            write("\n>>User name:")
+            ask_user, ask_password = LOGIN.get(olt.vendor, LOGIN["huawei"])
+            write(ask_user)
             user = await _telnet_line(reader)
-            write(">>User password:")
+            write(ask_password)
             password = await _telnet_line(reader)
             if user != olt.cli_user or password != olt.cli_password:
                 write("\n  Username or password invalid.\n")

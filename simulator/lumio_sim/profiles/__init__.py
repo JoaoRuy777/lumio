@@ -1,3 +1,3 @@
-from . import huawei
+from . import fiberhome, huawei
 
-PROFILES = {"huawei": huawei}
+PROFILES = {"huawei": huawei, "fiberhome": fiberhome}

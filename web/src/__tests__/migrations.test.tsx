@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { describe, expect, it } from "vitest";
-import type { MigrationDetail, MigrationItem } from "../api";
+import type { CliScript, CliScripts, MigrationDetail, MigrationItem } from "../api";
 import { MigrationPage } from "../pages/MigrationPage";
 import { MigrationsPage } from "../pages/MigrationsPage";
 import { makeOlt, me, mockApi, renderWithQuery } from "./helpers";
@@ -32,7 +32,7 @@ const detail = (over: Partial<MigrationDetail> = {}): MigrationDetail => ({
   id: "m1", name: "Centro 01 → Rural 01", source_olt_id: "o1", source_olt: "Centro 01", target_olt_id: "o2", target_olt: "Rural 01",
   status: "running", starts_at: "2026-12-11T05:00:00Z", ends_at: "2026-12-11T08:00:00Z", created_by: "Ana", created_at: "2026-12-10T10:00:00Z",
   started_at: "2026-12-11T05:00:00Z", finished_at: null, execute_on_olt: false, notify_customers: true, total: 2, arrived: 1, failed: 0,
-  line_profile_id: 10, srv_profile_id: 10, vlan: 300, user_vlan: null, gemport: 1, keep_onu_index: true, description: "{cliente}",
+  line_profile_id: 10, srv_profile_id: 10, vlan: 300, user_vlan: null, gemport: 1, keep_onu_index: true, description: "{cliente}", onu_type: null,
   remove_from_source: false, notes: null, whatsapp_account_id: null, notify_before_h: 24, msg_before: null, msg_after: null,
   pairs: plan.pairs,
   items: [
@@ -43,12 +43,39 @@ const detail = (over: Partial<MigrationDetail> = {}): MigrationDetail => ({
   ...over,
 });
 
+const script = (over: Partial<CliScript>): CliScript => ({
+  id: null, key: null, builtin: false, name: "", vendor: "huawei", action: "provision", models: null, session_start: "",
+  commands: "", recover: "", error_patterns: "", ignore_patterns: "", is_default: false, olts: [], updated_at: null, ...over,
+});
+const scripts: CliScripts = {
+  vendors: { huawei: "Huawei", fiberhome: "Fiberhome" },
+  actions: { provision: "Provisionar ONU", remove: "Tirar ONU da OLT" },
+  fields: [{ name: "serial", help: "serial da ONU", example: "HWTC1A2B3C4D" }, { name: "vlan", help: "VLAN", example: "300" }],
+  session_fields: [{ name: "senha", help: "senha", example: "••••" }],
+  builtins: [
+    script({ key: "huawei-provision", builtin: true, name: "Huawei MA5600T/MA5800 — provisionar", commands: "ont add {serial}" }),
+    script({ key: "fiberhome-an5516-remove", builtin: true, name: "Fiberhome AN5516 — tirar da OLT", vendor: "fiberhome", action: "remove", models: "AN5516-06", session_start: "EN\n{senha}", commands: "cd gpononu\nset whitelist phy_addr address {serial} action delete" }),
+  ],
+  items: [
+    script({ id: "c1", name: "Huawei padrão", is_default: true, commands: "# vlan {gemport}\nont add {pon} {onu} sn-auth {serial} ont-lineprofile-id {perfil_linha}" }),
+  ],
+};
+
 describe("migrações", () => {
   it("monta o plano (OLT de/para, PON de/para) e cria a migração", async () => {
     const calls = mockApi({
       "GET /migrations": () => ({ json: [] }),
-      "GET /olts": () => ({ json: { items: [makeOlt({ id: "o1", name: "Centro 01" }), makeOlt({ id: "o2", name: "Rural 01" })], usage: { used: 2, limit: 5 } } }),
-      "GET /olts/o1/pons": () => ({ json: [pon("s0", "0/1/0"), pon("s1", "0/1/1")] }),
+      "GET /olts": () => ({
+        json: {
+          items: [
+            makeOlt({ id: "o1", name: "Centro 01", vendor: "fiberhome", model: "AN5516-06" }),
+            makeOlt({ id: "o2", name: "Rural 01", vendor: "huawei", model: "MA5800-X7" }),
+          ],
+          usage: { used: 2, limit: 5 },
+        },
+      }),
+      "GET /cli-scripts": () => ({ json: scripts }),
+      "GET /olts/o1/pons": () => ({ json: [pon("s0", "1/1"), pon("s1", "1/2")] }),
       "GET /olts/o2/pons": () => ({ json: [pon("t0", "0/1/0", 3), pon("t1", "0/1/1", 0)] }),
       "GET /whatsapp/accounts": () => ({ json: [] }),
       "POST /migrations/preview": () => ({ json: plan }),
@@ -57,7 +84,7 @@ describe("migrações", () => {
     renderWithQuery(<MigrationsPage me={me} />, { route: "/migracoes" });
     await userEvent.click(await screen.findByRole("button", { name: "Nova migração" }));
     const form = screen.getByRole("form", { name: "Nova migração" });
-    await waitFor(() => expect(within(form).getAllByRole("option", { name: "Centro 01" }).length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(form).getAllByRole("option", { name: "Centro 01 · Fiberhome AN5516-06" }).length).toBeGreaterThan(0));
     await userEvent.selectOptions(within(form).getByLabelText("OLT de origem (de)"), "o1");
     await userEvent.selectOptions(within(form).getByLabelText("OLT de destino (para)"), "o2");
     await waitFor(() => expect(within(form).getByRole("option", { name: "PON 0/1/0 (3 ONUs)" })).toBeInTheDocument());
@@ -65,6 +92,15 @@ describe("migrações", () => {
     await userEvent.selectOptions(within(form).getByLabelText("PON de destino 1"), "t0");
     await userEvent.type(within(form).getByLabelText("VLAN 1"), "300");
     await userEvent.type(within(form).getByLabelText("Perfil de linha"), "10");
+    // Fiberhome -> Huawei: aviso de fabricantes diferentes e os scripts de cada lado
+    expect(within(form).getByText(/Migração entre fabricantes/)).toBeInTheDocument();
+    expect(within(form).queryByLabelText("Tipo da ONU")).toBeNull();          // destino Huawei não pede
+    expect(within(form).getByText("ont-lineprofile-id · o script usa")).toBeInTheDocument();
+    await userEvent.click(within(form).getByLabelText(/A Lumio executa na OLT de destino/));
+    await userEvent.click(within(form).getByLabelText(/Tirar da OLT de origem/));
+    const used = within(form).getByLabelText("Scripts da migração");
+    expect(used).toHaveTextContent("Provisionar na Rural 01: Huawei padrão");
+    expect(used).toHaveTextContent("Tirar da Centro 01: Fiberhome AN5516 — tirar da OLT (modelo da Lumio)");
     await userEvent.click(within(form).getByRole("button", { name: "Ver plano" }));
 
     const view = await screen.findByRole("region", { name: "Plano da migração" });
@@ -78,6 +114,7 @@ describe("migrações", () => {
     expect(calls.find((c) => c.key === "POST /migrations")!.body).toMatchObject({
       source_olt_id: "o1", target_olt_id: "o2", name: "Centro 01 → Rural 01", keep_onu_index: true,
       pairs: [{ source_pon_id: "s0", target_pon_id: "t0", vlan: 300 }], line_profile_id: 10, gemport: 1, notify_customers: false,
+      execute_on_olt: true, remove_from_source: true,
     });
   }, 30_000);
 

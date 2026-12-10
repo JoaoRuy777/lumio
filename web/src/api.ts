@@ -44,6 +44,8 @@ export interface Olt {
   cli_port?: number | null;
   cli_user?: string | null;
   has_cli?: boolean;
+  provision_script_id?: string | null;
+  remove_script_id?: string | null;
   collection_status: CollectionStatus;
   last_poll_at: string | null;
   last_error: string | null;
@@ -94,6 +96,9 @@ export interface OltInput {
   cli_port?: number;
   cli_user?: string;
   cli_password?: string;
+  /** "" = automático (padrão do provedor ou modelo da Lumio) */
+  provision_script_id?: string;
+  remove_script_id?: string;
   lat?: number | null;
   lon?: number | null;
 }
@@ -795,7 +800,7 @@ export interface EscalationRule {
 
 // ------------------------------------------------------------------ auditoria
 
-export type AuditCategory = "auth" | "user" | "olt" | "channel" | "escalation" | "maintenance" | "customer" | "cto" | "onu" | "status_page" | "acs" | "whatsapp" | "message_template" | "migration";
+export type AuditCategory = "auth" | "user" | "olt" | "channel" | "escalation" | "maintenance" | "customer" | "cto" | "onu" | "status_page" | "acs" | "whatsapp" | "message_template" | "migration" | "cli_script";
 
 export interface AuditEntry {
   id: string;
@@ -1017,6 +1022,7 @@ export interface MigrationDetail extends MigrationSummary {
   gemport: number;
   keep_onu_index: boolean;
   description: string;
+  onu_type: string | null;
   remove_from_source: boolean;
   notes: string | null;
   whatsapp_account_id: string | null;
@@ -1026,4 +1032,63 @@ export interface MigrationDetail extends MigrationSummary {
   pairs: MigrationPair[];
   items: MigrationItem[];
   windows: { id: string; pon: string | null; starts_at: string; ends_at: string; cancelled_at: string | null; messages: Partial<Record<CustomerMessageStatus, number>> }[];
+}
+
+// ------------------------------------------------------------------ scripts de OLT
+
+export type ScriptVendor = "huawei" | "fiberhome";
+export type ScriptAction = "provision" | "remove";
+
+export interface CliScript {
+  id: string | null;
+  key: string | null;
+  builtin: boolean;
+  name: string;
+  vendor: ScriptVendor;
+  action: ScriptAction;
+  models: string | null;
+  session_start: string;
+  commands: string;
+  recover: string;
+  error_patterns: string;
+  ignore_patterns: string;
+  is_default: boolean;
+  olts: string[];
+  updated_at: string | null;
+}
+
+export interface ScriptField {
+  name: string;
+  help: string;
+  example: string;
+}
+
+export interface CliScripts {
+  vendors: Record<ScriptVendor, string>;
+  actions: Record<ScriptAction, string>;
+  fields: ScriptField[];
+  session_fields: ScriptField[];
+  builtins: CliScript[];
+  items: CliScript[];
+}
+
+/** O script que a OLT vai usar (mesma regra da API): o escolhido, o padrão do provedor, ou o modelo da Lumio. */
+export function scriptFor(scripts: CliScripts, olt: Pick<Olt, "vendor" | "model" | "provision_script_id" | "remove_script_id">, action: ScriptAction): CliScript | null {
+  const vendor = (olt.vendor ?? "huawei") as ScriptVendor;
+  const chosen = action === "provision" ? olt.provision_script_id : olt.remove_script_id;
+  const mine = scripts.items.filter((s) => s.vendor === vendor && s.action === action);
+  const own = chosen ? mine.find((s) => s.id === chosen) : mine.find((s) => s.is_default);
+  if (own) return own;
+  const key =
+    vendor === "fiberhome" ? `fiberhome-${(olt.model ?? "").toUpperCase().startsWith("AN6") ? "an6000" : "an5516"}-${action}` : `${vendor}-${action}`;
+  return scripts.builtins.find((s) => s.key === key) ?? null;
+}
+
+/** Campos {x} usados nos comandos (sem as linhas de comentário). */
+export function scriptFields(commands: string): string[] {
+  const text = commands
+    .split(/\r?\n/)
+    .filter((l) => !l.trim().startsWith("#"))
+    .join("\n");
+  return [...new Set([...text.matchAll(/\{([a-z_]+)\}/g)].map((m) => m[1]))];
 }

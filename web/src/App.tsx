@@ -38,6 +38,7 @@ import { MaintenancePage } from "./pages/MaintenancePage";
 import { MessagesPage } from "./pages/MessagesPage";
 import { MigrationPage } from "./pages/MigrationPage";
 import { MigrationsPage } from "./pages/MigrationsPage";
+import { ScriptsPage } from "./pages/ScriptsPage";
 import { AuditPage } from "./pages/AuditPage";
 import { Loading } from "./components/ui";
 
@@ -101,6 +102,7 @@ export function AppRoutes({ onLogout }: { onLogout: () => void }) {
         <Route path="manutencao" element={<MaintenancePage />} />
         <Route path="migracoes" element={<MeGate>{(me) => <MigrationsPage me={me} />}</MeGate>} />
         <Route path="migracoes/:id" element={<MeGate>{(me) => <MigrationPage me={me} />}</MeGate>} />
+        <Route path="scripts-olt" element={<MeGate>{(me) => <ScriptsPage me={me} />}</MeGate>} />
         <Route path="auditoria" element={<MeGate>{(me) => <AuditPage me={me} />}</MeGate>} />
         <Route path="clientes" element={<MeGate>{(me) => <CustomersPage me={me} />}</MeGate>} />
         <Route path="ctos" element={<MeGate>{(me) => <CtosPage me={me} />}</MeGate>} />
@@ -168,6 +170,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
       { to: "/ctos", label: "CTOs", icon: "cto" },
       { to: "/manutencao", label: "Manutenções", icon: "maintenance" },
       { to: "/migracoes", label: "Migrações", icon: "migration" },
+      { to: "/scripts-olt", label: "Scripts de OLT", icon: "terminal" },
     ],
   },
   {

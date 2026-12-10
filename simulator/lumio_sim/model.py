@@ -66,9 +66,12 @@ class PonPort:
     slot: int
     port: int
     onus: dict[int, Onu] = field(default_factory=dict)
+    style: str = "huawei"           # fiberhome: PON "slot/pon" (a contagem começa em 1)
 
     @property
     def name(self) -> str:
+        if self.style == "fiberhome":
+            return f"{self.slot}/{self.port}"
         return f"{self.frame}/{self.slot}/{self.port}"
 
 
@@ -143,7 +146,7 @@ class Network:
             olt = Olt(
                 name=o["name"],
                 vendor=o.get("vendor", "huawei"),
-                model=o.get("model", "MA5800-X7"),
+                model=o.get("model", "AN5516-06" if o.get("vendor") == "fiberhome" else "MA5800-X7"),
                 host=o.get("host", "0.0.0.0"),
                 port=int(o.get("port", base_port + i)),
                 community=o.get("community", "public"),
@@ -153,12 +156,13 @@ class Network:
                 cli_password=o.get("cli_password", "lumio123"),
             )
             frame = int(o.get("frame", 0))
+            fh = olt.vendor == "fiberhome"           # Fiberhome: PON e ONU contam a partir de 1
             for slot in o.get("slots", [1]):
                 for p in range(int(o.get("ports_per_slot", 4))):
-                    pon = PonPort(frame, int(slot), p)
-                    for onu_id in range(int(o.get("onus_per_port", 16))):
+                    pon = PonPort(frame, int(slot), p + fh, style=olt.vendor)
+                    for onu_id in range(fh, int(o.get("onus_per_port", 16)) + fh):
                         base = round(rng.uniform(RX_BASE_MIN, RX_BASE_MAX), 2)
-                        serial = "HWTC" + "".join(rng.choice("0123456789ABCDEF") for _ in range(8))
+                        serial = ("FHTT" if fh else "HWTC") + "".join(rng.choice("0123456789ABCDEF") for _ in range(8))
                         pon.onus[onu_id] = Onu(onu_id, serial, base, base)
                         olt.service_ports.add((pon.name, onu_id))
                     olt.pons[pon.name] = pon
@@ -296,9 +300,10 @@ class Network:
             if pon == dst.name and cfg["serial"] == serial:
                 return ont
         taken = set(dst.onus) | {ont for (pon, ont) in olt.authorized if pon == dst.name}
-        if preferred not in taken:
+        valid = range(1, 129) if olt.vendor == "fiberhome" else range(128)
+        if preferred not in taken and preferred in valid:
             return preferred
-        return next(n for n in range(128) if n not in taken)
+        return next(n for n in valid if n not in taken)
 
     def find_serial(self, serial: str) -> tuple[str, str, int] | None:
         """(OLT, PON, ONU) onde a ONU com o serial está agora."""

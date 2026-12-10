@@ -58,9 +58,12 @@ ACTION_LABEL = {
     "migration.finish": "Concluiu migração de OLT/PON",
     "migration.cancel": "Cancelou migração de OLT/PON",
     "migration.retry": "Mandou de novo à OLT as ONUs que falharam",
+    "cli_script.create": "Criou script de OLT",
+    "cli_script.update": "Editou script de OLT",
+    "cli_script.delete": "Apagou script de OLT",
 }
 
-Category = Literal["auth", "user", "olt", "channel", "escalation", "maintenance", "customer", "cto", "onu", "assistant", "status_page", "acs", "whatsapp", "message_template", "migration"]
+Category = Literal["auth", "user", "olt", "channel", "escalation", "maintenance", "customer", "cto", "onu", "assistant", "status_page", "acs", "whatsapp", "message_template", "migration", "cli_script"]
 
 
 class AuditEntry(BaseModel):

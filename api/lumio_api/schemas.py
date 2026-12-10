@@ -107,6 +107,9 @@ class OltCreate(SnmpAccess):
     cli_port: int | None = Field(None, ge=1, le=65535, description="vazio: 22 (SSH) ou 23 (Telnet)")
     cli_user: str | None = Field(None, max_length=64)
     cli_password: str | None = Field(None, max_length=128)
+    # scripts da CLI (vazio: o padrão do provedor para o fabricante, ou o modelo da Lumio)
+    provision_script_id: UUID | None = None
+    remove_script_id: UUID | None = None
 
 
 class OltUpdate(BaseModel):
@@ -124,6 +127,8 @@ class OltUpdate(BaseModel):
     cli_port: int | None = Field(None, ge=1, le=65535)
     cli_user: str | None = Field(None, max_length=64)                   # "" = apaga o acesso CLI
     cli_password: str | None = Field(None, max_length=128)              # vazio = mantém a atual
+    provision_script_id: UUID | Literal[""] | None = None               # "" = automático
+    remove_script_id: UUID | Literal[""] | None = None
 
 
 CollectionStatus = Literal["ok", "error", "pending", "late", "disabled"]
@@ -146,6 +151,8 @@ class OltOut(BaseModel):
     cli_port: int | None = None
     cli_user: str | None = None
     has_cli: bool = False        # usuário e senha da CLI cadastrados (a senha nunca sai da API)
+    provision_script_id: UUID | None = None
+    remove_script_id: UUID | None = None
     collection_status: CollectionStatus
     last_poll_at: datetime | None
     last_error: str | None

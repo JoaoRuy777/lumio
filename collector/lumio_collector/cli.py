@@ -147,8 +147,8 @@ class CliSession:
             elif CONFIRM_RE.search(tail):
                 self._send("")
                 handled = len(text)
-            elif PROMPT_RE.search(tail):
-                return text
+            elif PROMPT_RE.search(tail) or (handled == 0 and PASS_RE.search(tail)):
+                return text          # "Password:" do enable (Fiberhome: EN) também encerra o comando
             try:
                 text += await asyncio.wait_for(self._chunk(), self.timeout)
             except asyncio.TimeoutError:

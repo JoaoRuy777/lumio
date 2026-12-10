@@ -22,6 +22,7 @@ const CATEGORIES: { value: AuditCategory | ""; label: string }[] = [
   { value: "whatsapp", label: "Contas de WhatsApp" },
   { value: "message_template", label: "Textos aos clientes" },
   { value: "migration", label: "Migrações" },
+  { value: "cli_script", label: "Scripts de OLT" },
 ];
 
 // ações de segurança ganham destaque
