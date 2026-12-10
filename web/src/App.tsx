@@ -3,7 +3,7 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useLocation } from "react-router";
 import { api, LOGOUT_EVENT, session, type Me, type Overview } from "./api";
-import { LiveIndicator, LiveProvider } from "./live";
+import { LiveProvider } from "./live";
 import { ThemeToggle } from "./theme";
 import { Icon, type IconName } from "./components/icons";
 import { Logo, LogoMark } from "./components/Logo";
@@ -291,9 +291,6 @@ function Shell({ onLogout }: { onLogout: () => void }) {
               </span>
               <GlobalSearch pages={NAV.flatMap((g) => g.items).filter((i) => !i.adminOnly || me?.role === "admin")} />
               <div className="ml-auto flex items-center gap-3">
-                <span className="hidden sm:inline">
-                  <LiveIndicator />
-                </span>
                 <Assistant />
                 <CriticalAlerts />
                 <ThemeToggle />

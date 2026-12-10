@@ -250,7 +250,7 @@ export function ScriptsPage({ me }: { me: Me }) {
                   </Button>
                   {admin && (
                     <Button onClick={() => startFrom(s, true)}>
-                      Usar como base para editar
+                      Editar
                     </Button>
                   )}
                 </div>

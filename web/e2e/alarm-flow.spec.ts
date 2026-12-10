@@ -41,7 +41,6 @@ test("falha no simulador aparece no dashboard em tempo real", async ({ page, req
   // 4. tela de alarmes aberta, sem nada
   await page.getByRole("link", { name: "Alarmes" }).click();
   await expect(page.getByText("Nenhum alarme aberto. Rede normal.")).toBeVisible();
-  await expect(page.getByText("Ao vivo")).toBeVisible();
 
   // 5. falha no simulador; o alarme tem de aparecer sem recarregar a página.
   //    O polling de reserva é de 30 s: aparecer em até 5 s só é possível pelo tempo real.

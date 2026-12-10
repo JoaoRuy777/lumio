@@ -61,7 +61,7 @@ describe("scripts de OLT", () => {
     await userEvent.click(screen.getByRole("button", { name: "Ver comandos" }));
     expect(screen.getByText(/set whitelist phy_addr/)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Usar como base para editar" }));
+    await userEvent.click(screen.getByRole("button", { name: "Editar" }));
     const form = screen.getByRole("form", { name: "Script de OLT" });
     expect(within(form).getByLabelText("Nome")).toHaveValue("Fiberhome AN5516 — desprovisionar (cópia)");
     expect(within(form).getByLabelText("Fabricante")).toHaveValue("fiberhome");
