@@ -212,7 +212,7 @@ export function MapPage() {
             aria-pressed={timeOn}
             onClick={() => switchMode("time")}
             className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${
-              timeOn ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 bg-surface text-slate-700 hover:bg-slate-50"
+              timeOn ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 bg-surface text-slate-700 hover:bg-slate-50"
             }`}
           >
             {timeOn ? "Sair da linha do tempo" : "Linha do tempo"}

@@ -13,8 +13,8 @@ const ToastContext = createContext<(text: string, tone?: Tone) => void>(() => {}
 export const useToast = () => useContext(ToastContext);
 
 const STYLE: Record<Tone, string> = {
-  ok: "bg-slate-900 text-white",
-  error: "bg-red-700 text-white",
+  ok: "bg-[#1f2937] text-white ring-1 ring-white/10",
+  error: "bg-[#b91c1c] text-white",
   alert: "bg-red-600 text-white ring-2 ring-red-300",
 };
 

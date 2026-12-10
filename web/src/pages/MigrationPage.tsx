@@ -268,7 +268,7 @@ function Execution({ item }: { item: MigrationItem }) {
       {item.output && (
         <details className="mt-1">
           <summary className="cursor-pointer text-brand-700">ver resposta da OLT</summary>
-          <pre className="mt-1 max-h-48 overflow-auto rounded bg-slate-900 p-2 font-mono text-[11px] whitespace-pre-wrap text-slate-100">
+          <pre className="mt-1 max-h-48 overflow-auto rounded bg-[#0f172a] p-2 font-mono text-[11px] whitespace-pre-wrap text-[#e2e8f0] dark:bg-[#09090b] dark:ring-1 dark:ring-white/10">
             {item.output}
           </pre>
         </details>

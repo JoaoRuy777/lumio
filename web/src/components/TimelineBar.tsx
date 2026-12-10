@@ -65,7 +65,7 @@ export function TimelineBar({
             type="button"
             onClick={play}
             disabled={!data}
-            className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+            className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-800 disabled:opacity-50"
           >
             {playing ? "Pausar" : "Reproduzir"}
           </button>

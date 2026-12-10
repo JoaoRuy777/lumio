@@ -255,7 +255,7 @@ export function ScriptsPage({ me }: { me: Me }) {
                   )}
                 </div>
                 {open === s.key && (
-                  <pre className="mt-2 overflow-x-auto rounded-lg bg-slate-900 p-3 font-mono text-xs whitespace-pre text-slate-100">
+                  <pre className="mt-2 overflow-x-auto rounded-lg bg-[#0f172a] dark:bg-[#09090b] dark:ring-1 dark:ring-white/10 p-3 font-mono text-xs whitespace-pre text-[#e2e8f0]">
                     {[
                       s.session_start &&
                         `# início da conexão\n${s.session_start}`,
@@ -532,7 +532,7 @@ function ScriptPreview({ form }: { form: Draft }) {
       <p className="mb-1.5 text-sm font-medium text-slate-700">
         Como vai para a OLT
       </p>
-      <pre className="min-h-40 overflow-x-auto rounded-lg bg-slate-900 p-3 font-mono text-xs leading-5 whitespace-pre text-slate-100">
+      <pre className="min-h-40 overflow-x-auto rounded-lg bg-[#0f172a] dark:bg-[#09090b] dark:ring-1 dark:ring-white/10 p-3 font-mono text-xs leading-5 whitespace-pre text-[#e2e8f0]">
         {preview.isError
           ? ""
           : p

@@ -58,28 +58,46 @@
   --color-logo-fiber: #2dd4bf;
   --color-logo-spark: #f0fdfa;
 
+  /* tons de aviso: 50/100 = fundo escuro tingido, 200/300 = borda, 700-900 = texto claro */
   --color-red-50: #2b1519;
+  --color-red-100: #3b1a1f;
   --color-red-200: #5c242b;
+  --color-red-300: #7a2e36;
   --color-red-700: #f6a5a5;
+  --color-red-800: #fbc4c4;
+  --color-red-900: #fde0e0;
 
   --color-emerald-50: #0f2a21;
+  --color-emerald-100: #12382b;
+  --color-emerald-200: #1a4a39;
   --color-emerald-300: #1f5e47;
   --color-emerald-700: #6fdcb0;
   --color-emerald-800: #8ce8c2;
   --color-emerald-900: #b3f2d8;
 
   --color-amber-50: #2c2211;
+  --color-amber-100: #3a2c12;
+  --color-amber-200: #574018;
   --color-amber-300: #6a5222;
   --color-amber-700: #f5bd5c;
   --color-amber-800: #f9cf85;
   --color-amber-900: #fbe0ad;
 
   --color-orange-50: #2c1a10;
+  --color-orange-100: #3a2112;
+  --color-orange-200: #5a3016;
+  --color-orange-300: #7a3f1a;
+  --color-orange-700: #fdb27a;
   --color-orange-800: #fdba74;
+  --color-orange-900: #fed7aa;
 
   --color-sky-50: #10263a;
+  --color-sky-100: #13304a;
   --color-sky-200: #1d4461;
+  --color-sky-300: #255a80;
+  --color-sky-700: #7cc4ef;
   --color-sky-800: #9fd6f5;
+  --color-sky-900: #cfe9fb;
 }
 
 body {
@@ -88,7 +106,9 @@ body {
 
 /* no escuro, o brand-600 é fundo de botão (texto branco); como cor de link
    ele fica apagado, então links usam o tom claro da marca */
-[data-theme="dark"] .text-brand-600 {
+[data-theme="dark"] .text-brand-600,
+[data-theme="dark"] .text-brand-800,
+[data-theme="dark"] .hover\:text-brand-800:hover {
   color: var(--color-brand-700);
 }
 
@@ -254,6 +274,32 @@ body {
 .leaflet-container .lumio-popup-links a {
   color: var(--color-brand-600);
   font-weight: 600;
+}
+[data-theme="dark"] .leaflet-container .lumio-popup-links a,
+[data-theme="dark"] .leaflet-container .leaflet-control-attribution a {
+  color: var(--color-brand-700);
+}
+/* modo noturno: zoom e créditos do mapa no tom do painel (eram caixas brancas) */
+[data-theme="dark"] .leaflet-bar a {
+  background: var(--color-surface);
+  color: var(--color-slate-800);
+  border-bottom-color: var(--color-slate-200);
+}
+[data-theme="dark"] .leaflet-bar a:hover {
+  background: var(--color-slate-100);
+}
+[data-theme="dark"] .leaflet-bar a.leaflet-disabled {
+  color: var(--color-slate-400);
+}
+[data-theme="dark"] .leaflet-bar {
+  border-color: var(--color-slate-300);
+}
+[data-theme="dark"] .leaflet-container .leaflet-control-attribution {
+  background: rgb(24 24 27 / 0.8);
+  color: var(--color-slate-500);
+}
+[data-theme="dark"] .leaflet-popup-close-button {
+  color: var(--color-slate-500) !important;
 }
 
 /* pulsos de luz nas fibras da tela de entrada */
