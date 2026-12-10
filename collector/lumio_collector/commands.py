@@ -34,6 +34,8 @@ class CommandRunner:
         self.interval = interval
         self.timeout = timeout
         self.http = http or httpx.AsyncClient(timeout=15)
+        from .migrations import MigrationExecutor
+        self.migrations = MigrationExecutor(api_url, token, self.http)     # migração de OLT/PON pela CLI
         self.redis = None
         if redis_url:
             import redis.asyncio as redis
@@ -96,6 +98,10 @@ class CommandRunner:
                 await self.run_once()
             except (httpx.HTTPError, ValueError, KeyError) as e:
                 log.warning("não consegui buscar comandos na API: %s", e)
+            try:
+                await self.migrations.run_once()
+            except (httpx.HTTPError, ValueError, KeyError) as e:
+                log.warning("não consegui buscar as migrações na API: %s", e)
             await self.wait()
 
     async def close(self) -> None:

@@ -39,6 +39,11 @@ export interface Olt {
   enabled: boolean;
   has_community: boolean;
   has_community_write?: boolean;
+  /** Acesso à linha de comando (migração executada pela Lumio). */
+  cli_protocol?: "ssh" | "telnet";
+  cli_port?: number | null;
+  cli_user?: string | null;
+  has_cli?: boolean;
   collection_status: CollectionStatus;
   last_poll_at: string | null;
   last_error: string | null;
@@ -85,6 +90,10 @@ export interface OltInput {
   optical_interval_s: number;
   enabled: boolean;
   community_write?: string;
+  cli_protocol?: "ssh" | "telnet";
+  cli_port?: number;
+  cli_user?: string;
+  cli_password?: string;
   lat?: number | null;
   lon?: number | null;
 }
@@ -989,6 +998,10 @@ export interface MigrationItem {
   state: MigrationItemState;
   status: "pending" | "sent" | "provisioned" | "failed" | "skipped";
   last_error: string | null;
+  removal: "sent" | "done" | "failed" | null;
+  removal_error: string | null;
+  /** O que a OLT respondeu aos comandos. */
+  output: string | null;
   found_at: string | null;
   wrong_position: boolean;
   rx_dbm: number | null;

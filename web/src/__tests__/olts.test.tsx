@@ -106,7 +106,7 @@ describe("cadastro de OLT", () => {
     const call = calls.find((c) => c.key === "POST /olts")!;
     expect(call.body).toEqual({
       name: "olt-centro", host: "simulator", snmp_port: 16101, community: "public",
-      status_interval_s: 60, optical_interval_s: 300, enabled: true,
+      status_interval_s: 60, optical_interval_s: 300, enabled: true, cli_protocol: "ssh",
     });
     expect(screen.queryByRole("form", { name: "Nova OLT" })).toBeNull();
   });

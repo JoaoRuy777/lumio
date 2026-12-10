@@ -19,6 +19,7 @@ router = APIRouter(prefix="/olts", tags=["OLTs"])
 
 OLT_SELECT = """
     SELECT o.*, o.community_enc IS NOT NULL AS has_community, o.community_write_enc IS NOT NULL AS has_community_write,
+        (o.cli_user IS NOT NULL AND o.cli_password_enc IS NOT NULL) AS has_cli,
         (SELECT count(*) FROM pon_ports p WHERE p.olt_id = o.id) AS pon_ports,
         (SELECT count(*) FROM onus n WHERE n.olt_id = o.id) AS onus_total,
         (SELECT count(*) FROM onus n WHERE n.olt_id = o.id AND n.online) AS onus_online,
@@ -116,11 +117,13 @@ async def create_olt(body: OltCreate, user: Admin, db: TenantDb, request: Reques
     try:
         olt_id = await db.fetchval(
             "INSERT INTO olts (tenant_id, name, host, snmp_port, community_enc, status_interval_s, "
-            "optical_interval_s, enabled, lat, lon, community_write_enc) "
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+            "optical_interval_s, enabled, lat, lon, community_write_enc, cli_protocol, cli_port, cli_user, "
+            "cli_password_enc) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
             user.tenant_id, body.name.strip(), body.host, body.snmp_port, cipher(request).encrypt(body.community),
             body.status_interval_s, body.optical_interval_s, body.enabled, body.lat, body.lon,
-            cipher(request).encrypt(body.community_write) if body.community_write else None)
+            cipher(request).encrypt(body.community_write) if body.community_write else None,
+            body.cli_protocol, body.cli_port, (body.cli_user or "").strip() or None,
+            cipher(request).encrypt(body.cli_password) if body.cli_password else None)
     except asyncpg.UniqueViolationError:
         raise HTTPException(status.HTTP_409_CONFLICT, f"já existe uma OLT chamada {body.name!r}")
     discovery = await _discover(request, db, olt_id, user.tenant_id, body.host, body.snmp_port, body.community)
@@ -140,12 +143,21 @@ async def update_olt(olt_id: UUID, body: OltUpdate, user: Admin, db: TenantDb, r
     current = await _get(db, olt_id)
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
     # no log: o que mudou, sem o valor da community (segredo)
-    logged = {k: ("(alterada)" if k in ("community", "community_write") else v) for k, v in changes.items()}
+    logged = {k: ("(alterada)" if k in ("community", "community_write", "cli_password") else v)
+              for k, v in changes.items()}
     if "community" in changes:
         changes["community_enc"] = cipher(request).encrypt(changes.pop("community"))
     if "community_write" in changes:
         value = changes.pop("community_write").strip()
         changes["community_write_enc"] = cipher(request).encrypt(value) if value else None
+    if "cli_password" in changes:
+        value = changes.pop("cli_password")
+        if value:
+            changes["cli_password_enc"] = cipher(request).encrypt(value)
+    if "cli_user" in changes:
+        changes["cli_user"] = changes["cli_user"].strip() or None
+        if changes["cli_user"] is None:          # apagou o usuário: apaga o acesso inteiro
+            changes["cli_password_enc"] = None
     if "name" in changes:
         changes["name"] = changes["name"].strip()
     if changes:

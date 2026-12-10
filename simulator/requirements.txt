@@ -3,3 +3,4 @@ pyasn1==0.6.5
 fastapi==0.162.0
 uvicorn==0.54.0
 PyYAML==6.0.3
+asyncssh==2.24.2

@@ -13,6 +13,7 @@ import uvicorn
 import yaml
 
 from .api import create_app
+from .cli import start_cli
 from .model import Network
 from .snmp_agent import TrapSender, start_agents
 
@@ -47,6 +48,7 @@ async def main() -> None:
 
     traps = TrapSender(network, args.trap_target)
     await start_agents(network, traps)
+    await start_cli(network, traps)            # CLI Huawei (Telnet/SSH) das OLTs com cli_port/ssh_port
     asyncio.create_task(clock(network, traps, args.tick_seconds, args.speed))
     log.info("traps para %s", args.trap_target or "ninguém")
 

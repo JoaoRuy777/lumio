@@ -82,6 +82,15 @@ class Olt:
     community: str
     pons: dict[str, PonPort] = field(default_factory=dict)
     reachable: bool = True
+    # linha de comando (Huawei): ONTs autorizadas que ainda não subiram, service-ports e perfis
+    cli_port: int | None = None            # Telnet
+    ssh_port: int | None = None
+    cli_user: str = "lumio"
+    cli_password: str = "lumio123"
+    authorized: dict[tuple[str, int], dict] = field(default_factory=dict)
+    service_ports: set[tuple[str, int]] = field(default_factory=set)
+    line_profiles: set[int] = field(default_factory=lambda: {1, 10, 20})
+    srv_profiles: set[int] = field(default_factory=lambda: {1, 10, 20})
     cpu: float = 20.0
     cpu_target: float = 20.0
     temperature: float = 42.0
@@ -122,6 +131,7 @@ class Network:
         self._degraded: set[tuple[str, str, int]] = set()
         # Sobe a cada mudança; o agente SNMP usa para saber quando refazer a tabela de OIDs.
         self.version = 0
+        self.auto_move = False
 
     @classmethod
     def from_config(cls, cfg: dict) -> "Network":
@@ -137,6 +147,10 @@ class Network:
                 host=o.get("host", "0.0.0.0"),
                 port=int(o.get("port", base_port + i)),
                 community=o.get("community", "public"),
+                cli_port=o.get("cli_port"),
+                ssh_port=o.get("ssh_port"),
+                cli_user=o.get("cli_user", "lumio"),
+                cli_password=o.get("cli_password", "lumio123"),
             )
             frame = int(o.get("frame", 0))
             for slot in o.get("slots", [1]):
@@ -146,9 +160,13 @@ class Network:
                         base = round(rng.uniform(RX_BASE_MIN, RX_BASE_MAX), 2)
                         serial = "HWTC" + "".join(rng.choice("0123456789ABCDEF") for _ in range(8))
                         pon.onus[onu_id] = Onu(onu_id, serial, base, base)
+                        olt.service_ports.add((pon.name, onu_id))
                     olt.pons[pon.name] = pon
             olts.append(olt)
-        return cls(olts, seed + 1, cfg.get("thresholds"))
+        net = cls(olts, seed + 1, cfg.get("thresholds"))
+        # demonstração: ao provisionar pela CLI uma ONU que está em outra OLT, a fibra "já mudou"
+        net.auto_move = bool(cfg.get("auto_move_on_provision", False))
+        return net
 
     def olt(self, name: str) -> Olt:
         try:
@@ -260,15 +278,36 @@ class Network:
             for e in down:
                 e.detail["snapshot"] = replace(o)
             events += down
-            new_id = target_onus[k] if target_onus is not None else (i if i not in dst.onus else
-                                                                       next(n for n in range(128) if n not in dst.onus))
+            new_id = target_onus[k] if target_onus is not None else self._free_id(self.olt(target_olt), dst, o.serial, i)
             if new_id in dst.onus:
                 raise LookupError(f"ONU {new_id} já existe na porta {target_pon} da {target_olt}")
             del src.onus[i]
+            self.olt(olt).service_ports.discard((pon, i))
+            self.olt(target_olt).authorized.pop((target_pon, new_id), None)
             o.onu_id, o.online, o.down_cause = new_id, True, None
             o.rx = o.base_rx
             dst.onus[new_id] = o
         return events
+
+    @staticmethod
+    def _free_id(olt: Olt, dst: PonPort, serial: str, preferred: int) -> int:
+        """Índice no destino: o autorizado para o serial (ont add), o mesmo se livre, ou o próximo livre."""
+        for (pon, ont), cfg in olt.authorized.items():
+            if pon == dst.name and cfg["serial"] == serial:
+                return ont
+        taken = set(dst.onus) | {ont for (pon, ont) in olt.authorized if pon == dst.name}
+        if preferred not in taken:
+            return preferred
+        return next(n for n in range(128) if n not in taken)
+
+    def find_serial(self, serial: str) -> tuple[str, str, int] | None:
+        """(OLT, PON, ONU) onde a ONU com o serial está agora."""
+        for o in self.olts.values():
+            for p in o.pons.values():
+                for u in p.onus.values():
+                    if u.serial == serial:
+                        return o.name, p.name, u.onu_id
+        return None
 
     def olt_down(self, olt: str) -> list[Event]:
         # OLT fora do ar não manda trap: a Lumio tem que perceber pela falta de resposta.

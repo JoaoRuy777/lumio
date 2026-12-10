@@ -1,7 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { api, ApiError, type CustomerMessageStatus, type Me, type MigrationDetail, type MigrationItemState } from "../api";
+import {
+  api,
+  ApiError,
+  type CustomerMessageStatus,
+  type Me,
+  type MigrationDetail,
+  type MigrationItem,
+  type MigrationItemState,
+} from "../api";
 import { Button, Card, Loading, td, th } from "../components/ui";
 import { ago, dateTime } from "../format";
 import { messageStatus } from "./MessagesPage";
@@ -27,7 +35,7 @@ export function MigrationPage({ me }: { me: Me }) {
     refetchInterval: (q) => (q.state.data?.status === "running" ? 10_000 : 60_000),
   });
   const action = useMutation({
-    mutationFn: (what: "start" | "finish" | "cancel") => api<MigrationDetail>(`/migrations/${id}/${what}`, { method: "POST" }),
+    mutationFn: (what: "start" | "finish" | "cancel" | "retry") => api<MigrationDetail>(`/migrations/${id}/${what}`, { method: "POST" }),
     onSuccess: (d) => {
       setError(null);
       qc.setQueryData(["migration", id], d);
@@ -68,6 +76,11 @@ export function MigrationPage({ me }: { me: Me }) {
         </div>
         {admin && open && (
           <div className="flex flex-wrap gap-2">
+            {d.execute_on_olt && d.status === "running" && d.items.some((i) => i.status === "failed" || i.removal === "failed") && (
+              <Button variant="secondary" disabled={action.isPending} onClick={() => action.mutate("retry")}>
+                Tentar de novo as que falharam
+              </Button>
+            )}
             {d.status === "planned" && (
               <Button variant="secondary" disabled={action.isPending} onClick={() => action.mutate("start")}>
                 Começar agora
@@ -135,6 +148,7 @@ export function MigrationPage({ me }: { me: Me }) {
                 ["Número da ONU", d.keep_onu_index ? "mantém quando livre" : "próximo livre"],
                 ["Descrição", d.description],
                 ["Aviso WhatsApp", d.notify_customers ? `sim, ${d.notify_before_h} h antes` : "não"],
+                ["Execução", d.execute_on_olt ? (d.remove_from_source ? "Lumio na OLT (e tira da origem)" : "Lumio na OLT") : "equipe na OLT"],
               ] as const
             ).map(([k, v]) => (
               <div key={k} className="contents">
@@ -179,6 +193,7 @@ export function MigrationPage({ me }: { me: Me }) {
                 <th className={th}>Origem</th>
                 <th className={th}>Destino planejado</th>
                 <th className={th}>Situação</th>
+                {d.execute_on_olt && <th className={th}>Na OLT</th>}
                 <th className={th}>Sinal no destino</th>
               </tr>
             </thead>
@@ -203,8 +218,12 @@ export function MigrationPage({ me }: { me: Me }) {
                         <span className="block text-xs text-amber-700">subiu em outra posição: {i.found_at}</span>
                       )}
                       {i.arrived_at && <span className="block text-xs text-slate-500">{ago(i.arrived_at)}</span>}
-                      {i.last_error && <span className="block text-xs text-red-700">{i.last_error}</span>}
                     </td>
+                    {d.execute_on_olt && (
+                      <td className={td}>
+                        <Execution item={i} />
+                      </td>
+                    )}
                     <td className={`${td} tabular-nums`}>
                       {i.onu_id ? (
                         <Link to={`/onus/${i.onu_id}`} className="text-brand-700 hover:underline">
@@ -221,6 +240,39 @@ export function MigrationPage({ me }: { me: Me }) {
           </table>
         </div>
       </Card>
+    </div>
+  );
+}
+
+const EXEC: Record<MigrationItem["status"], [string, string]> = {
+  pending: ["Na fila", "text-slate-600"],
+  sent: ["Enviando…", "text-sky-700"],
+  provisioned: ["Provisionada", "text-emerald-700"],
+  failed: ["Falhou", "text-red-700"],
+  skipped: ["Não enviada", "text-slate-500"],
+};
+const REMOVAL: Record<NonNullable<MigrationItem["removal"]>, [string, string]> = {
+  sent: ["tirando da origem…", "text-sky-700"],
+  done: ["tirada da origem", "text-emerald-700"],
+  failed: ["falhou ao tirar da origem", "text-red-700"],
+};
+
+function Execution({ item }: { item: MigrationItem }) {
+  const [label, color] = EXEC[item.status];
+  return (
+    <div className="max-w-xs text-xs">
+      <span className={`text-sm font-medium ${color}`}>{label}</span>
+      {item.last_error && <span className="block text-red-700">{item.last_error}</span>}
+      {item.removal && <span className={`block ${REMOVAL[item.removal][1]}`}>{REMOVAL[item.removal][0]}</span>}
+      {item.removal_error && <span className="block text-red-700">{item.removal_error}</span>}
+      {item.output && (
+        <details className="mt-1">
+          <summary className="cursor-pointer text-brand-700">ver resposta da OLT</summary>
+          <pre className="mt-1 max-h-48 overflow-auto rounded bg-slate-900 p-2 font-mono text-[11px] whitespace-pre-wrap text-slate-100">
+            {item.output}
+          </pre>
+        </details>
+      )}
     </div>
   );
 }

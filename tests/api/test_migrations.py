@@ -165,3 +165,71 @@ async def test_cancelar_agendada_cancela_janela_e_avisos(client, two, pool):
         "source_olt_id": two["src"], "target_olt_id": two["dst"],
         "pairs": [{"source_pon_id": two["src_pons"]["0/1/0"], "target_pon_id": two["dst_pons"]["0/1/1"]}]})
     assert again.json()["errors"] == []
+
+
+async def test_lumio_executa_na_olt_por_telnet_e_ssh(app, client, two, pool, lab):
+    import socket
+
+    from lumio_collector.migrations import MigrationExecutor
+    from lumio_sim.cli import start_ssh, start_telnet
+
+    from .conftest import SERVICE_TOKEN
+
+    def free():
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    h = two["h"]
+    src, dst = lab.network.olt("olt-1"), lab.network.olt("olt-2")
+    src.cli_port, dst.ssh_port = free(), free()
+    lab.network.auto_move = True                         # provisionou = a fibra já mudou
+    servers = [await start_telnet(lab.network, src, lab.traps, "127.0.0.1"),
+               await start_ssh(lab.network, dst, lab.traps, "127.0.0.1")]
+    http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://lumio.test")
+    executor = MigrationExecutor("http://lumio.test", SERVICE_TOKEN, http, timeout=3)
+    try:
+        body = {"name": "Centro -> Rural pela Lumio", "source_olt_id": two["src"], "target_olt_id": two["dst"],
+                "keep_onu_index": False,
+                "pairs": [{"source_pon_id": two["src_pons"]["0/1/0"], "target_pon_id": two["dst_pons"]["0/1/1"]}],
+                "starts_at": iso(-1), "ends_at": iso(120), "line_profile_id": 10, "srv_profile_id": 10, "vlan": 300,
+                "execute_on_olt": True, "remove_from_source": True}
+        resp = await client.post("/api/migrations", headers=h, json=body)
+        assert resp.status_code == 422 and "acesso SSH/Telnet" in resp.text       # OLTs sem CLI cadastrada
+
+        # senha errada no destino: tudo falha com o motivo, e dá para tentar de novo
+        await client.patch(f"/api/olts/{two['src']}", headers=h, json={
+            "cli_protocol": "telnet", "cli_port": src.cli_port, "cli_user": "lumio", "cli_password": "lumio123"})
+        saved = (await client.patch(f"/api/olts/{two['dst']}", headers=h, json={
+            "cli_protocol": "ssh", "cli_port": dst.ssh_port, "cli_user": "lumio", "cli_password": "errada"})).json()
+        assert saved["olt"]["has_cli"] and "errada" not in str(saved)
+        m = (await client.post("/api/migrations", headers=h, json=body)).json()
+        assert await executor.run_once() == 8           # a janela já começou: entra em andamento sozinha
+        d = (await client.get(f"/api/migrations/{m['id']}", headers=h)).json()
+        assert d["status"] == "running" and {i["status"] for i in d["items"]} == {"failed"}
+        assert "usuário/senha" in d["items"][0]["last_error"] and d["failed"] == 8
+
+        await client.patch(f"/api/olts/{two['dst']}", headers=h, json={"cli_password": "lumio123"})
+        retried = (await client.post(f"/api/migrations/{m['id']}/retry", headers=h)).json()
+        assert {i["status"] for i in retried["items"]} == {"pending"}
+        assert await executor.run_once() == 8
+        await two["collect"]()
+        d = (await client.get(f"/api/migrations/{m['id']}", headers=h)).json()
+        assert {i["status"] for i in d["items"]} == {"provisioned"}
+        assert (d["arrived"], d["total"]) == (8, 8)
+        assert [i["target_onu_index"] for i in d["items"]] == list(range(8, 16))
+        assert "ont add 1 8 sn-auth" in d["items"][0]["output"] and "success: 1" in d["items"][0]["output"]
+        assert ("0/1/1", 8) in dst.service_ports
+
+        # chegou no destino: tira da origem (o simulador já não tem a ONU lá: "não existe" conta como feito)
+        assert await executor.run_once() == 8
+        d = (await client.get(f"/api/migrations/{m['id']}", headers=h)).json()
+        assert {i["removal"] for i in d["items"]} == {"done"}
+        assert "ont delete 0 0" in d["items"][0]["output"]
+        assert await executor.run_once() == 0
+        logged = (await client.get("/api/audit-log", headers=h, params={"category": "migration"})).json()
+        assert {e["action"] for e in logged["items"]} >= {"migration.create", "migration.retry"}
+    finally:
+        for s in servers:
+            s.close()
+        await http.aclose()

@@ -57,6 +57,7 @@ ACTION_LABEL = {
     "migration.start": "Iniciou migração de OLT/PON",
     "migration.finish": "Concluiu migração de OLT/PON",
     "migration.cancel": "Cancelou migração de OLT/PON",
+    "migration.retry": "Mandou de novo à OLT as ONUs que falharam",
 }
 
 Category = Literal["auth", "user", "olt", "channel", "escalation", "maintenance", "customer", "cto", "onu", "assistant", "status_page", "acs", "whatsapp", "message_template", "migration"]

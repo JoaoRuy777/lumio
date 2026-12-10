@@ -82,6 +82,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(channels.router)
     api.include_router(whatsapp.router)
     api.include_router(migrations.router)
+    api.include_router(migrations.internal)
     api.include_router(reports.router)
     api.include_router(users.router)
     api.include_router(customers.router)

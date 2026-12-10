@@ -17,14 +17,17 @@ from typing import Literal
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from lumio_worker import messages
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..audit import audit
-from ..deps import Admin, TenantDb, User
+from ..db import system_tx
+from ..deps import Admin, TenantDb, User, cipher, pool, service_auth
+from .onu_commands import wake_collector
 
 router = APIRouter(prefix="/migrations", tags=["migrações"])
+internal = APIRouter(prefix="/internal/collector/migrations", tags=["interno"], dependencies=[Depends(service_auth)])
 
 MAX_DURATION = timedelta(days=7)
 ONUS_PER_PON = 128
@@ -300,6 +303,9 @@ class MigrationItem(BaseModel):
     state: ItemState
     status: str                              # execução na OLT: pending, sent, provisioned, failed, skipped
     last_error: str | None
+    removal: str | None                      # tirar da origem: sent, done, failed
+    removal_error: str | None
+    output: str | None                       # o que a OLT respondeu
     found_at: str | None                     # onde a ONU está na OLT de destino (PON/índice)
     wrong_position: bool                     # chegou, mas não na posição do plano
     rx_dbm: float | None
@@ -372,6 +378,7 @@ async def _detail(db: asyncpg.Connection, migration_id: UUID) -> MigrationDetail
             id=r["id"], serial=r["serial"], customer_id=r["customer_id"], customer_name=r["customer_name"],
             source_pon=r["source_pon"], source_onu_index=r["source_onu_index"], target_pon=r["target_pon"],
             target_onu_index=r["target_onu_index"], state=state, status=r["status"], last_error=r["last_error"],
+            removal=r["removal"], removal_error=r["removal_error"], output=r["output"],
             found_at=f"{r['found_pon']} · ONU {r['t_index']}" if r["t_id"] else None,
             wrong_position=bool(r["t_id"]) and (r["t_pon_id"] != r["target_pon_id"] or r["t_index"] != r["target_onu_index"]),
             rx_dbm=r["rx_dbm"], onu_id=r["t_id"], arrived_at=r["last_change_at"] if r["t_online"] else None))
@@ -412,6 +419,13 @@ async def create_migration(body: MigrationIn, user: Admin, db: TenantDb, request
         raise HTTPException(status.HTTP_409_CONFLICT, "; ".join(plan.errors))
     if not plan.items:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "nenhuma ONU para migrar nas PONs escolhidas")
+    if body.execute_on_olt:
+        olts = await db.fetch("SELECT name, cli_user IS NOT NULL AND cli_password_enc IS NOT NULL AS has_cli "
+                              "FROM olts WHERE id = ANY($1::uuid[])",
+                              [body.target_olt_id] + ([body.source_olt_id] if body.remove_from_source else []))
+        if missing := [o["name"] for o in olts if not o["has_cli"]]:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                "cadastre o acesso SSH/Telnet da OLT " + " e da ".join(missing) + " (OLTs > editar)")
     if body.whatsapp_account_id and not await db.fetchval("SELECT 1 FROM whatsapp_accounts WHERE id = $1",
                                                           body.whatsapp_account_id):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "conta de WhatsApp não encontrada")
@@ -473,6 +487,27 @@ async def start_migration(migration_id: UUID, user: Admin, db: TenantDb, request
                      "WHERE migration_id = $1 AND cancelled_at IS NULL", migration_id)
     await audit(db, user.tenant_id, user.user_id, "migration.start", request=request, target_type="migration",
                 target_id=migration_id, label=m["name"])
+    if m["execute_on_olt"]:
+        await wake_collector(request)
+    return await _detail(db, migration_id)
+
+
+@router.post("/{migration_id}/retry", response_model=MigrationDetail,
+             summary="Manda de novo à OLT as ONUs que falharam")
+async def retry_migration(migration_id: UUID, user: Admin, db: TenantDb, request: Request) -> MigrationDetail:
+    m = await _current(db, migration_id)
+    if m["status"] != "running" or not m["execute_on_olt"]:
+        raise HTTPException(status.HTTP_409_CONFLICT, "só dá para tentar de novo com a migração em andamento e "
+                                                      "executada pela Lumio")
+    n = await db.fetchval(
+        "WITH a AS (UPDATE olt_migration_items SET status = 'pending', last_error = NULL "
+        "           WHERE migration_id = $1 AND status = 'failed' RETURNING 1), "
+        "     b AS (UPDATE olt_migration_items SET removal = NULL, removal_error = NULL "
+        "           WHERE migration_id = $1 AND removal = 'failed' RETURNING 1) "
+        "SELECT (SELECT count(*) FROM a) + (SELECT count(*) FROM b)", migration_id)
+    await audit(db, user.tenant_id, user.user_id, "migration.retry", request=request, target_type="migration",
+                target_id=migration_id, label=m["name"], details={"items": n})
+    await wake_collector(request)
     return await _detail(db, migration_id)
 
 
@@ -521,3 +556,58 @@ async def cancel_migration(migration_id: UUID, user: Admin, db: TenantDb, reques
     await audit(db, user.tenant_id, user.user_id, "migration.cancel", request=request, target_type="migration",
                 target_id=migration_id, label=m["name"])
     return await _detail(db, migration_id)
+
+
+# ------------------------------------------------------------------ coletor
+
+class CollectorItem(BaseModel):
+    id: UUID
+    action: Literal["provision", "remove"]
+    migration_id: UUID
+    migration_name: str
+    serial: str
+    customer_name: str | None
+    olt_id: UUID
+    olt_name: str
+    host: str | None
+    vendor: str | None
+    cli_protocol: str
+    cli_port: int | None
+    cli_user: str | None
+    cli_password: str | None
+    pon: str
+    onu_index: int
+    line_profile_id: int | None
+    srv_profile_id: int | None
+    vlan: int | None
+    user_vlan: int | None
+    gemport: int | None
+    description: str | None
+
+
+class ItemResult(BaseModel):
+    action: Literal["provision", "remove"]
+    ok: bool
+    error: str | None = Field(None, max_length=1000)
+    output: str = Field("", max_length=8000)
+
+
+@internal.post("/claim", response_model=list[CollectorItem],
+               summary="Pega as ONUs a provisionar (ou tirar da origem), com o acesso CLI decifrado")
+async def claim_items(request: Request) -> list[CollectorItem]:
+    async with system_tx(pool(request)) as conn:
+        rows = await conn.fetch("SELECT * FROM lumio_claim_migration_items()")
+    c = cipher(request)
+    return [CollectorItem(**{k: r[k] for k in CollectorItem.model_fields if k in r.keys()},
+                          cli_password=c.decrypt(r["cli_password_enc"]) if r["cli_password_enc"] else None)
+            for r in rows]
+
+
+@internal.post("/items/{item_id}/result", status_code=status.HTTP_204_NO_CONTENT,
+               summary="O coletor informa o que a OLT respondeu")
+async def item_result(item_id: UUID, body: ItemResult, request: Request) -> None:
+    async with system_tx(pool(request)) as conn:
+        ok = await conn.fetchval("SELECT lumio_finish_migration_item($1, $2, $3, $4, $5)",
+                                 item_id, body.action, body.ok, body.error, body.output)
+    if not ok:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "item não encontrado ou já finalizado")

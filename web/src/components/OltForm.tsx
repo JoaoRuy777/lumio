@@ -30,6 +30,10 @@ export function OltForm({ olt, onSaved, onCancel }: Props) {
     enabled: olt?.enabled ?? true,
     lat: olt?.lat != null ? String(olt.lat) : "",
     lon: olt?.lon != null ? String(olt.lon) : "",
+    cli_protocol: (olt?.cli_protocol ?? "ssh") as "ssh" | "telnet",
+    cli_port: olt?.cli_port != null ? String(olt.cli_port) : "",
+    cli_user: olt?.cli_user ?? "",
+    cli_password: "",
   });
   const [test, setTest] = useState<ConnectionTest | null>(null);
   const [testing, setTesting] = useState(false);
@@ -80,6 +84,10 @@ export function OltForm({ olt, onSaved, onCancel }: Props) {
       enabled: form.enabled,
       ...(form.community ? { community: form.community } : {}),
       ...(form.community_write ? { community_write: form.community_write } : removeWrite ? { community_write: "" } : {}),
+      cli_protocol: form.cli_protocol,
+      ...(form.cli_port.trim() ? { cli_port: Number(form.cli_port) } : {}),
+      ...(form.cli_user.trim() || olt?.cli_user ? { cli_user: form.cli_user.trim() } : {}),
+      ...(form.cli_password ? { cli_password: form.cli_password } : {}),
       ...(form.lat.trim() && form.lon.trim()
         ? { lat: Number(form.lat.replace(",", ".")), lon: Number(form.lon.replace(",", ".")) }
         : {}),
@@ -175,6 +183,42 @@ export function OltForm({ olt, onSaved, onCancel }: Props) {
           </Button>
           {test && <TestResult test={test} />}
         </div>
+      </Section>
+
+      <Section title="Acesso SSH/Telnet (opcional)">
+        <p className="-mt-1 text-xs text-slate-500">
+          Para a Lumio executar as migrações nesta OLT (ont add, service-port). Use um usuário só para a Lumio, com permissão de
+          configuração. O endereço é o mesmo do SNMP.
+        </p>
+        <div className="grid grid-cols-3 gap-3">
+          <Field label="Protocolo">
+            <select
+              className={inputClass}
+              value={form.cli_protocol}
+              onChange={(e) => setForm((f) => ({ ...f, cli_protocol: e.target.value as "ssh" | "telnet" }))}
+            >
+              <option value="ssh">SSH</option>
+              <option value="telnet">Telnet</option>
+            </select>
+          </Field>
+          <Field label="Porta CLI" hint={`vazio: ${form.cli_protocol === "ssh" ? 22 : 23}`}>
+            <input className={inputClass} type="number" min={1} max={65535} value={form.cli_port} onChange={set("cli_port")} />
+          </Field>
+          <Field label="Usuário CLI" hint={olt?.cli_user ? "apague para tirar o acesso" : undefined}>
+            <input className={inputClass} value={form.cli_user} onChange={set("cli_user")} autoComplete="off" maxLength={64} />
+          </Field>
+        </div>
+        <Field label="Senha CLI" hint={olt?.has_cli ? "configurada; deixe em branco para manter" : "fica cifrada e não aparece de novo"}>
+          <input
+            className={inputClass}
+            type="password"
+            value={form.cli_password}
+            onChange={set("cli_password")}
+            autoComplete="new-password"
+            maxLength={128}
+            placeholder={olt?.has_cli ? "••••••" : ""}
+          />
+        </Field>
       </Section>
 
       <Section title="Intervalos de coleta">

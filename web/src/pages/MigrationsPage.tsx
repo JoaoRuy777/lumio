@@ -145,6 +145,8 @@ function NewMigration({ onCancel }: { onCancel: () => void }) {
   const [end, setEnd] = useState(() => localInput(tomorrowAt(5)));
   const [prov, setProv] = useState({ line: "", srv: "", vlan: "", userVlan: "", gemport: "1", description: "{cliente}" });
   const [notes, setNotes] = useState("");
+  const [execute, setExecute] = useState(false);
+  const [removeSource, setRemoveSource] = useState(false);
   const [notice, setNotice] = useState<NoticeValue>(emptyNotice);
   const templates = useTemplates(notice.notify);
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
@@ -157,7 +159,9 @@ function NewMigration({ onCancel }: { onCancel: () => void }) {
   });
   const srcPons = useQuery(ponsOf(source));
   const dstPons = useQuery(ponsOf(target));
-  const oltName = (id: string) => olts.data?.items.find((o) => o.id === id)?.name ?? "";
+  const oltOf = (id: string) => olts.data?.items.find((o) => o.id === id);
+  const oltName = (id: string) => oltOf(id)?.name ?? "";
+  const noCli = [target, ...(removeSource ? [source] : [])].filter((id) => id && !oltOf(id)?.has_cli).map(oltName);
 
   const planBody = () => ({
     source_olt_id: source,
@@ -193,6 +197,8 @@ function NewMigration({ onCancel }: { onCancel: () => void }) {
           user_vlan: num(prov.userVlan),
           gemport: num(prov.gemport) ?? 1,
           description: prov.description,
+          execute_on_olt: execute,
+          remove_from_source: execute && removeSource,
           notes: notes || null,
           ...noticeBody(notice, templates.data, "migracao"),
         },
@@ -340,6 +346,36 @@ function NewMigration({ onCancel }: { onCancel: () => void }) {
           <Field label="Descrição da ONU" hint="{cliente} e {serial}">
             <input className={inputClass} maxLength={64} value={prov.description} onChange={(e) => setProv({ ...prov, description: e.target.value })} />
           </Field>
+        </fieldset>
+
+        <fieldset className="space-y-2 rounded-lg border border-slate-200 p-3">
+          <legend className="px-1 text-sm font-medium text-slate-700">Execução na OLT</legend>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5" checked={execute} onChange={(e) => setExecute(e.target.checked)} />
+            <span>
+              <b>A Lumio executa na OLT de destino</b> (ont add e service-port, por SSH/Telnet, a partir do início da janela).
+              <span className="block text-xs text-slate-500">
+                Desligado: a Lumio só planeja e acompanha; a equipe provisiona na OLT como hoje.
+              </span>
+            </span>
+          </label>
+          {execute && (
+            <label className="ml-6 flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5" checked={removeSource} onChange={(e) => setRemoveSource(e.target.checked)} />
+              <span>
+                Tirar da OLT de origem depois que a ONU subir no destino (undo service-port e ont delete)
+              </span>
+            </label>
+          )}
+          {execute && noCli.length > 0 && (
+            <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Cadastre o acesso SSH/Telnet da OLT {noCli.join(" e da ")} em{" "}
+              <Link to="/olts" className="font-medium underline">
+                OLTs
+              </Link>{" "}
+              (editar). Perfil de linha, perfil de serviço e VLAN são obrigatórios para executar.
+            </p>
+          )}
         </fieldset>
 
         <div className="grid gap-4 md:grid-cols-3">

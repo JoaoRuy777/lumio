@@ -24,7 +24,7 @@ const plan = {
 
 const item = (over: Partial<MigrationItem>): MigrationItem => ({
   id: "i1", serial: "HWTC0001", customer_id: "c1", customer_name: "Maria Souza", source_pon: "0/1/0", source_onu_index: 0,
-  target_pon: "0/1/0", target_onu_index: 3, state: "waiting", status: "pending", last_error: null, found_at: null,
+  target_pon: "0/1/0", target_onu_index: 3, state: "waiting", status: "pending", last_error: null, removal: null, removal_error: null, output: null, found_at: null,
   wrong_position: false, rx_dbm: null, onu_id: null, arrived_at: null, ...over,
 });
 
@@ -102,5 +102,34 @@ describe("migrações", () => {
     await userEvent.click(screen.getByRole("button", { name: "Concluir migração" }));
     await waitFor(() => expect(calls.some((c) => c.key === "POST /migrations/m1/finish")).toBe(true));
     expect(await screen.findByText("Concluída")).toBeInTheDocument();
+  });
+
+  it("mostra a execução na OLT e manda de novo as que falharam", async () => {
+    const failed = detail({
+      execute_on_olt: true,
+      remove_from_source: true,
+      items: [
+        item({ status: "provisioned", state: "online", removal: "done", output: "> ont add 0 3 sn-auth HWTC0001\n  success: 1" }),
+        item({ id: "i2", serial: "HWTC0002", status: "failed", last_error: "ont add: Failure: SN already exists" }),
+      ],
+    });
+    const calls = mockApi({
+      "GET /migrations/m1": () => ({ json: failed }),
+      "POST /migrations/m1/retry": () => ({ json: detail({ execute_on_olt: true }) }),
+    });
+    renderWithQuery(
+      <Routes>
+        <Route path="/migracoes/:id" element={<MigrationPage me={me} />} />
+      </Routes>,
+      { route: "/migracoes/m1" },
+    );
+    expect(await screen.findByText("Provisionada")).toBeInTheDocument();
+    expect(screen.getByText("tirada da origem")).toBeInTheDocument();
+    expect(screen.getByText("ont add: Failure: SN already exists")).toBeInTheDocument();
+    expect(screen.getByText("Lumio na OLT (e tira da origem)")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("ver resposta da OLT"));
+    expect(screen.getByText(/success: 1/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Tentar de novo as que falharam" }));
+    await waitFor(() => expect(calls.some((c) => c.key === "POST /migrations/m1/retry")).toBe(true));
   });
 });

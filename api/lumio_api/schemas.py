@@ -102,6 +102,11 @@ class OltCreate(SnmpAccess):
     community_write: str | None = Field(None, max_length=100)
     lat: float | None = Field(None, ge=-90, le=90, description="localização no mapa (opcional)")
     lon: float | None = Field(None, ge=-180, le=180)
+    # acesso à linha de comando (SSH/Telnet): a Lumio executa as migrações na OLT
+    cli_protocol: Literal["ssh", "telnet"] = "ssh"
+    cli_port: int | None = Field(None, ge=1, le=65535, description="vazio: 22 (SSH) ou 23 (Telnet)")
+    cli_user: str | None = Field(None, max_length=64)
+    cli_password: str | None = Field(None, max_length=128)
 
 
 class OltUpdate(BaseModel):
@@ -115,6 +120,10 @@ class OltUpdate(BaseModel):
     enabled: bool | None = None
     lat: float | None = Field(None, ge=-90, le=90)
     lon: float | None = Field(None, ge=-180, le=180)
+    cli_protocol: Literal["ssh", "telnet"] | None = None
+    cli_port: int | None = Field(None, ge=1, le=65535)
+    cli_user: str | None = Field(None, max_length=64)                   # "" = apaga o acesso CLI
+    cli_password: str | None = Field(None, max_length=128)              # vazio = mantém a atual
 
 
 CollectionStatus = Literal["ok", "error", "pending", "late", "disabled"]
@@ -133,6 +142,10 @@ class OltOut(BaseModel):
     enabled: bool
     has_community: bool          # a community nunca sai da API
     has_community_write: bool = False
+    cli_protocol: Literal["ssh", "telnet"] = "ssh"
+    cli_port: int | None = None
+    cli_user: str | None = None
+    has_cli: bool = False        # usuário e senha da CLI cadastrados (a senha nunca sai da API)
     collection_status: CollectionStatus
     last_poll_at: datetime | None
     last_error: str | None

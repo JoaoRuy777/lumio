@@ -3,3 +3,4 @@ pyasn1==0.6.5
 PyYAML==6.0.3
 redis==8.1.0
 httpx==0.28.1
+asyncssh==2.24.2
