@@ -58,7 +58,11 @@ async def test_importa_ctos_e_mostra_ocupacao_e_caminho(client, net):
     assert (c["olt_name"], c["pon"], c["cto_name"], c["cto_port"]) == ("olt-2", "0/1/0", "CTO-A2", 2)
     onu = (await client.get(f"/api/onus/{c['onu_id']}/customer", headers=net["headers"])).json()
     assert onu["cto_name"] == "CTO-A2"
-    assert {x["name"] for x in (await get(client, net, "/map"))["ctos"]} == set(ctos)
+    m = (await get(client, net, "/map"))["ctos"]            # em colunas
+    assert set(m["name"]) == set(ctos)
+    a2 = m["name"].index("CTO-A2")
+    assert (m["used"][a2], m["ports"][a2], m["state"]["v"][m["state"]["i"][a2]], m["olt_name"]["v"][m["olt_name"]["i"][a2]]) \
+        == (3, 4, "ok", "olt-2")
 
 
 async def test_portas_conferidas_na_importacao(client, net):

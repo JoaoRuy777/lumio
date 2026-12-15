@@ -218,3 +218,41 @@ async def test_so_admin_e_so_o_proprio_provedor(client, net, pool, erp, syncer):
     assert (await client.get("/api/customers", headers=net["headers"])).json()["total"] == 1
     audit = await pool.fetchval("SELECT count(*) FROM audit_log WHERE action = 'erp.integration'")
     assert audit == 1
+
+
+@needs_db
+async def test_liga_cliente_a_cto_pelo_splitter_name(client, net, pool, erp, syncer):
+    h = net["headers"]
+    csv = ("nome;latitude;longitude;portas\n"
+           "C001;-22.21;-49.94;8\nC002;-22.22;-49.95;8\n")
+    assert (await client.post("/api/ctos/import", headers=h, json={"csv": csv})).status_code == 200
+    await client.put("/api/erp-integration", headers=h, json=CREDS)
+    erp.conexoes = [
+        conexao("HWTC00000001", "Ana", 1, splitter_name="C001"),
+        conexao("HWTC00000002", "Bia", 2, splitter_name="NAO-EXISTE"),
+        conexao("HWTC00000003", "Caio", 3, splitter_name=None),
+    ]
+    await syncer.run_once()
+    s = (await client.get("/api/erp-integration", headers=h)).json()["stats"]
+    assert (s["cto_linked"], s["cto_missing"]) == (1, 1)
+    [ana] = (await get(client, net, "/customers", q="ana"))["items"]
+    assert ana["cto_name"] == "C001"
+
+    # porta marcada à mão (CSV) fica enquanto a CTO não muda; mudou de CTO, a porta sai
+    await client.post("/api/customers/import", headers=h, json={"csv": "serial;cto;porta\nHWTC00000001;C001;3\n"})
+    await pool.execute("UPDATE tenants SET erp_sync_tried_at = now() - interval '61 minutes'")
+    await syncer.run_once()
+    [ana] = (await get(client, net, "/customers", q="ana"))["items"]
+    assert (ana["cto_name"], ana["cto_port"]) == ("C001", 3)
+    erp.conexoes[0]["splitter_name"] = "C002"
+    await pool.execute("UPDATE tenants SET erp_sync_tried_at = now() - interval '61 minutes'")
+    await syncer.run_once()
+    [ana] = (await get(client, net, "/customers", q="ana"))["items"]
+    assert (ana["cto_name"], ana["cto_port"]) == ("C002", None)
+
+    # sem splitter_name no ERP, a CTO que o cliente tinha fica
+    erp.conexoes[0]["splitter_name"] = None
+    await pool.execute("UPDATE tenants SET erp_sync_tried_at = now() - interval '61 minutes'")
+    await syncer.run_once()
+    [ana] = (await get(client, net, "/customers", q="ana"))["items"]
+    assert ana["cto_name"] == "C002"

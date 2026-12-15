@@ -378,6 +378,8 @@ export interface ErpStats {
   duplicates: number;
   no_coords: number;
   unmatched: number;
+  cto_linked?: number;
+  cto_missing?: number;
 }
 
 export interface ErpIntegration {
@@ -611,52 +613,76 @@ export type MapCustomer = Pick<
   "id" | "name" | "phone" | "lat" | "lon" | "state" | "olt_id" | "olt_name" | "pon" | "district" | "ticket_id" | "cto_id" | "cto_name"
 >;
 
+/** CTO no mapa: sem observações (estão na página da CTO). */
+export type MapCto = Omit<Cto, "notes" | "pon_id"> & Partial<Pick<Cto, "notes" | "pon_id">>;
+
 export interface MapData {
   olts: MapOlt[];
   customers: MapCustomer[];
-  ctos?: Cto[];
+  ctos?: MapCto[];
 }
 
 const MAP_PLAIN = ["id", "name", "phone", "lat", "lon"] as const;
 const MAP_CODED = ["state", "olt_id", "olt_name", "pon", "district", "ticket_id", "cto_id", "cto_name"] as const;
+const CTO_PLAIN = ["id", "name", "lat", "lon", "ports", "used", "free", "online", "offline", "address"] as const;
+const CTO_CODED = ["state", "olt_id", "olt_name", "pon", "splitter", "ticket_id"] as const;
 type Coded = { v: unknown[]; i: number[] };
+type Columns = Record<string, unknown[] | Coded>;
 
-/** Como o /map chega: clientes em colunas; as de poucos valores, como {v: valores, i: índices}. */
+/** Como o /map chega: clientes e CTOs em colunas; as de poucos valores, como {v: valores, i: índices}. */
 export interface MapWire {
   olts: MapOlt[];
-  ctos?: Cto[];
-  customers: Record<(typeof MAP_PLAIN)[number], unknown[]> & Record<(typeof MAP_CODED)[number], Coded>;
+  ctos: Columns;
+  customers: Columns;
 }
 
-/** Remonta um objeto por cliente a partir das colunas do /map. */
-export function decodeMap(wire: MapWire): MapData {
-  const cols = wire.customers;
-  const n = cols.id.length;
-  const customers: MapCustomer[] = new Array(n);
+function decodeColumns<T>(cols: Columns, plain: readonly string[], coded: readonly string[]): T[] {
+  const n = (cols.id as unknown[] | undefined)?.length ?? 0;
+  const out: T[] = new Array(n);
   for (let k = 0; k < n; k++) {
-    const c: Record<string, unknown> = {};
-    for (const f of MAP_PLAIN) c[f] = cols[f][k];
-    for (const f of MAP_CODED) c[f] = cols[f].v[cols[f].i[k]];
-    customers[k] = c as unknown as MapCustomer;
+    const o: Record<string, unknown> = {};
+    for (const f of plain) o[f] = (cols[f] as unknown[])[k];
+    for (const f of coded) {
+      const c = cols[f] as Coded;
+      o[f] = c.v[c.i[k]];
+    }
+    out[k] = o as T;
   }
-  return { olts: wire.olts, ctos: wire.ctos, customers };
+  return out;
+}
+
+function encodeColumns(items: object[], plain: readonly string[], coded: readonly string[]): Columns {
+  const rows = items as Record<string, unknown>[];
+  const cols: Columns = {};
+  for (const f of plain) cols[f] = rows.map((r) => r[f] ?? null);
+  for (const f of coded) {
+    const index = new Map<unknown, number>();
+    const i = rows.map((r) => {
+      const v = r[f] ?? null;
+      if (!index.has(v)) index.set(v, index.size);
+      return index.get(v)!;
+    });
+    cols[f] = { v: [...index.keys()], i };
+  }
+  return cols;
+}
+
+/** Remonta um objeto por cliente e por CTO a partir das colunas do /map. */
+export function decodeMap(wire: MapWire): MapData {
+  return {
+    olts: wire.olts,
+    customers: decodeColumns<MapCustomer>(wire.customers, MAP_PLAIN, MAP_CODED),
+    ctos: decodeColumns<MapCto>(wire.ctos, CTO_PLAIN, CTO_CODED),
+  };
 }
 
 /** O contrário de decodeMap (testes e simulações). */
 export function encodeMap(data: MapData): MapWire {
-  const cs = data.customers as unknown as Record<string, unknown>[];
-  const customers = {} as MapWire["customers"];
-  for (const f of MAP_PLAIN) customers[f] = cs.map((c) => c[f] ?? null);
-  for (const f of MAP_CODED) {
-    const index = new Map<unknown, number>();
-    const i = cs.map((c) => {
-      const v = c[f] ?? null;
-      if (!index.has(v)) index.set(v, index.size);
-      return index.get(v)!;
-    });
-    customers[f] = { v: [...index.keys()], i };
-  }
-  return { olts: data.olts, ctos: data.ctos ?? [], customers };
+  return {
+    olts: data.olts,
+    customers: encodeColumns(data.customers, MAP_PLAIN, MAP_CODED),
+    ctos: encodeColumns(data.ctos ?? [], CTO_PLAIN, CTO_CODED),
+  };
 }
 
 export const fetchMap = async (): Promise<MapData> => decodeMap(await api<MapWire>("/map"));

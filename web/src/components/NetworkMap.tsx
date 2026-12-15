@@ -1,7 +1,7 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
-import { api, type Customer, type CustomerState, type Cto, type MapCustomer, type MapData, type MapOlt } from "../api";
+import { api, type Customer, type CustomerState, type MapCto, type MapCustomer, type MapData, type MapOlt } from "../api";
 import { dbm } from "../format";
 import { HeatLayer, type HeatDatum } from "./heatLayer";
 
@@ -56,7 +56,7 @@ function bindCustomerPopup(marker: L.Layer, c: MapCustomer): L.Layer {
   return marker;
 }
 
-function ctoPopup(t: Cto): string {
+function ctoPopup(t: MapCto): string {
   const where = [t.olt_name, t.pon && `PON ${t.pon}`].filter(Boolean).join(" · ");
   return `
     <div class="lumio-popup">
@@ -72,7 +72,7 @@ function ctoPopup(t: Cto): string {
     </div>`;
 }
 
-function ctoIcon(t: Cto, highlighted: boolean): L.DivIcon {
+function ctoIcon(t: MapCto, highlighted: boolean): L.DivIcon {
   return L.divIcon({
     className: "",
     iconSize: [0, 0],

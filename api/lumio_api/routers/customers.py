@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from .. import trend
 from ..audit import audit
 from ..deps import Admin, TenantDb, User, settings
-from .ctos import fetch_ctos
+from .ctos import CTO_GROUP, CTO_SELECT, cto_state
 
 router = APIRouter(tags=["clientes e mapa"])
 
@@ -350,13 +350,32 @@ MAP_SQL = f"""
 """
 
 
-def map_columns(rows) -> dict:
-    """Clientes do mapa em colunas (o painel remonta os objetos: api.ts, decodeMap)."""
-    out: dict = {k: [r[k] for r in rows] for k in (*MAP_PLAIN, "lat", "lon")}
-    for k in MAP_CODED:
+def map_columns(rows, plain=(*MAP_PLAIN, "lat", "lon"), coded=MAP_CODED) -> dict:
+    """Linhas do mapa em colunas (o painel remonta os objetos: api.ts, decodeMap)."""
+    out: dict = {k: [r[k] for r in rows] for k in plain}
+    for k in coded:
         index: dict = {}
         out[k] = {"i": [index.setdefault(r[k], len(index)) for r in rows], "v": list(index)}
     return out
+
+
+# CTOs do mapa, também em colunas (27 mil na Way): sem observações, o resto do balão vem junto
+CTO_PLAIN = ("id", "name", "lat", "lon", "ports", "used", "free", "online", "offline", "address")
+CTO_CODED = ("state", "olt_id", "olt_name", "pon", "splitter", "ticket_id")
+
+
+async def map_ctos(db) -> dict:
+    rows = []
+    for r in await db.fetch(CTO_SELECT + CTO_GROUP + " ORDER BY lower(t.name)"):
+        rows.append({
+            "id": str(r["id"]), "name": r["name"], "lat": round(r["lat"], 6), "lon": round(r["lon"], 6),
+            "ports": r["ports"], "used": r["used"], "free": max(r["ports"] - r["used"], 0), "online": r["online"],
+            "offline": r["offline"], "address": r["address"],
+            "state": cto_state(r["used"], r["online"], r["offline"], r["ticket_id"]),
+            "olt_id": r["olt_id"] and str(r["olt_id"]), "olt_name": r["olt_name"], "pon": r["pon"],
+            "splitter": r["splitter"], "ticket_id": r["ticket_id"] and str(r["ticket_id"]),
+        })
+    return map_columns(rows, CTO_PLAIN, CTO_CODED)
 
 
 async def _build_map(db) -> bytes:
@@ -377,19 +396,19 @@ async def _build_map(db) -> bytes:
                 lon = sum(r["lon"] for r in mine) / len(mine)
         olts.append(MapOlt(id=o["id"], name=o["name"], lat=lat, lon=lon, located=located, reachable=o["reachable"],
                            onus_total=o["onus_total"], onus_online=o["onus_online"], open_alarms=o["open_alarms"]))
-    ctos = await fetch_ctos(db)
     return json.dumps({
         "olts": [o.model_dump(mode="json") for o in olts],
-        "ctos": [c.model_dump(mode="json") for c in ctos],
+        "ctos": await map_ctos(db),
         "customers": map_columns(rows),
     }, separators=(",", ":"), ensure_ascii=False).encode()
 
 
 @router.get("/map", summary="OLTs, CTOs e clientes com coordenadas, com o estado de cada um",
-            description="Os clientes vêm em colunas: listas id, name, phone, lat e lon (uma posição por cliente) e, "
-                        "para state, olt_id, olt_name, pon, district, ticket_id, cto_id e cto_name, "
-                        '{"v": valores distintos, "i": índice do valor de cada cliente}. '
-                        "A ficha completa de um cliente está em /customers/{id}.")
+            description="Clientes e CTOs vêm em colunas: uma lista por campo, uma posição por item; os campos "
+                        'de poucos valores (estado, OLT, PON...) como {"v": valores distintos, "i": índice de cada item}. '
+                        "Clientes: id, name, phone, lat, lon + state, olt_id, olt_name, pon, district, ticket_id, "
+                        "cto_id, cto_name. CTOs: id, name, lat, lon, ports, used, free, online, offline, address + state, "
+                        "olt_id, olt_name, pon, splitter, ticket_id. Fichas completas: /customers/{id} e /ctos/{id}.")
 async def network_map(user: User, db: TenantDb, request: Request) -> Response:
     ttl = settings(request).map_cache_s
     cache: dict = request.app.state.__dict__.setdefault("map_cache", {})

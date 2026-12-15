@@ -139,16 +139,17 @@ CTO_SELECT = """
 CTO_GROUP = " GROUP BY t.id, o.name, p.id"
 
 
-def to_cto(row: asyncpg.Record, cls: type[CtoOut] = CtoOut, **extra) -> CtoOut:
-    used, online, offline = row["used"], row["online"], row["offline"]
+def cto_state(used: int, online: int, offline: int, ticket_id) -> str:
     if used == 0 or online + offline == 0:
-        state = "down" if row["ticket_id"] else "empty"
-    elif online == 0 or row["ticket_id"]:
-        state = "down"
-    elif offline:
-        state = "partial"
-    else:
-        state = "ok"
+        return "down" if ticket_id else "empty"
+    if online == 0 or ticket_id:
+        return "down"
+    return "partial" if offline else "ok"
+
+
+def to_cto(row: asyncpg.Record, cls: type[CtoOut] = CtoOut, **extra) -> CtoOut:
+    used = row["used"]
+    state = cto_state(used, row["online"], row["offline"], row["ticket_id"])
     fields = {k: row[k] for k in CtoOut.model_fields if k in row.keys()}
     return cls(**{**fields, "free": max(row["ports"] - used, 0), "state": state, **extra})
 

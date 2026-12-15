@@ -10,9 +10,12 @@ ou na hora, se alguém clicou "Sincronizar agora") e, para cada um:
    nome, contract_id, street, ..., lat, lng, v_status}, ...]};
 2. monta um cliente por serial (normalizado como o coletor grava: HWTC1A2B3C4D), sem os
    contratos cancelados; serial repetido fica com o contrato Normal modificado por último;
-3. grava tudo numa transação: atualiza só o que o ERP traz (telefone, plano, CTO e
-   "não enviar WhatsApp" completados por CSV ficam), segue o cliente quando a ONU do
-   contrato é trocada e remove os clientes do ERP que sumiram da lista.
+3. grava tudo numa transação: atualiza só o que o ERP traz (telefone, plano e "não
+   enviar WhatsApp" completados por CSV ficam), segue o cliente quando a ONU do contrato
+   é trocada e remove os clientes do ERP que sumiram da lista;
+4. liga o cliente à CTO cujo nome é o splitter_name da conexão (a CTO precisa estar
+   cadastrada na Lumio). O ERP não informa a porta: muda de CTO, a porta fica em branco.
+   Sem splitter_name ou sem a CTO na Lumio, a CTO que o cliente já tinha fica.
 
 Só lê: nunca escreve no ERP. Senha e token não vão para logs nem para a mensagem de erro.
 """
@@ -106,6 +109,7 @@ class Batch:
     no_serial: int = 0
     duplicates: int = 0
     no_coords: int = 0
+    with_cto: int = 0                 # com splitter_name (nome da CTO) no ERP
 
 
 def build_customers(conexoes: list[dict]) -> Batch:
@@ -140,12 +144,14 @@ def build_customers(conexoes: list[dict]) -> Batch:
             "district": _text(c.get("neighborhood")),
             "city": _text(c.get("city")),
             "lat": lat, "lon": lon,
+            "cto": _text(c.get("splitter_name"), 60),
         }
     b.no_coords = sum(1 for x in b.customers.values() if x["lat"] is None)
+    b.with_cto = sum(1 for x in b.customers.values() if x["cto"])
     return b
 
 
-COLUMNS = ("serial", "code", "name", "address", "district", "city", "lat", "lon")
+COLUMNS = ("serial", "code", "name", "address", "district", "city", "lat", "lon", "cto")
 
 # Contrato cuja ONU foi trocada: o serial antigo sumiu e o novo ainda não existe. Com um
 # só de cada lado no contrato, o cliente segue para o serial novo (mantém telefone, CTO...).
@@ -169,8 +175,10 @@ FROM pairs p WHERE c.id = p.id
 
 UPSERT_SQL = """
 WITH up AS (
-    INSERT INTO customers (tenant_id, onu_serial, code, name, address, district, city, lat, lon, source, erp_seen_at)
-    SELECT $1, serial, code, name, address, district, city, lat, lon, 'erp', $2 FROM erp_stage
+    INSERT INTO customers (tenant_id, onu_serial, code, name, address, district, city, lat, lon, cto_id,
+                           source, erp_seen_at)
+    SELECT $1, s.serial, s.code, s.name, s.address, s.district, s.city, s.lat, s.lon, t.id, 'erp', $2
+    FROM erp_stage s LEFT JOIN ctos t ON t.tenant_id = $1 AND t.name = s.cto
     ON CONFLICT (tenant_id, onu_serial) DO UPDATE SET
         code = coalesce(EXCLUDED.code, customers.code),
         name = EXCLUDED.name,
@@ -179,16 +187,20 @@ WITH up AS (
         city = coalesce(EXCLUDED.city, customers.city),
         lat = CASE WHEN EXCLUDED.lat IS NULL THEN customers.lat ELSE EXCLUDED.lat END,
         lon = CASE WHEN EXCLUDED.lat IS NULL THEN customers.lon ELSE EXCLUDED.lon END,
+        cto_id = coalesce(EXCLUDED.cto_id, customers.cto_id),
+        cto_port = CASE WHEN EXCLUDED.cto_id IS DISTINCT FROM customers.cto_id AND EXCLUDED.cto_id IS NOT NULL
+                        THEN NULL ELSE customers.cto_port END,
         source = 'erp',
         erp_seen_at = EXCLUDED.erp_seen_at,
         updated_at = CASE
             WHEN (customers.code, customers.name, customers.address, customers.district, customers.city,
-                  customers.lat, customers.lon, customers.source)
+                  customers.lat, customers.lon, customers.cto_id, customers.source)
                  IS DISTINCT FROM
                  (coalesce(EXCLUDED.code, customers.code), EXCLUDED.name,
                   coalesce(EXCLUDED.address, customers.address), coalesce(EXCLUDED.district, customers.district),
                   coalesce(EXCLUDED.city, customers.city), coalesce(EXCLUDED.lat, customers.lat),
-                  CASE WHEN EXCLUDED.lat IS NULL THEN customers.lon ELSE EXCLUDED.lon END, 'erp')
+                  CASE WHEN EXCLUDED.lat IS NULL THEN customers.lon ELSE EXCLUDED.lon END,
+                  coalesce(EXCLUDED.cto_id, customers.cto_id), 'erp')
             THEN now() ELSE customers.updated_at END
     RETURNING (xmax = 0) AS created
 )
@@ -208,7 +220,7 @@ async def apply(pool: asyncpg.Pool, tenant_id, batch: Batch, now: datetime | Non
                 "sincronização; por segurança nada foi alterado")
         await conn.execute(
             "CREATE TEMP TABLE erp_stage (serial text PRIMARY KEY, code text, name text, address text, "
-            "district text, city text, lat double precision, lon double precision) ON COMMIT DROP")
+            "district text, city text, lat double precision, lon double precision, cto text) ON COMMIT DROP")
         await conn.copy_records_to_table(
             "erp_stage", columns=COLUMNS,
             records=[tuple(c[k] for k in COLUMNS) for c in batch.customers.values()])
@@ -217,6 +229,9 @@ async def apply(pool: asyncpg.Pool, tenant_id, batch: Batch, now: datetime | Non
         removed = int((await conn.execute(
             "DELETE FROM customers WHERE tenant_id = $1 AND source = 'erp' AND erp_seen_at IS DISTINCT FROM $2",
             tenant_id, now)).split()[-1])
+        cto_linked, cto_missing = await conn.fetchrow(
+            "SELECT count(*) FILTER (WHERE t.id IS NOT NULL), count(*) FILTER (WHERE s.cto IS NOT NULL AND t.id IS NULL) "
+            "FROM erp_stage s LEFT JOIN ctos t ON t.tenant_id = $1 AND t.name = s.cto", tenant_id)
         unmatched = await conn.fetchval(
             "SELECT count(*) FROM customers c WHERE c.tenant_id = $1 AND c.source = 'erp' "
             "AND NOT EXISTS (SELECT 1 FROM onus n WHERE n.tenant_id = c.tenant_id AND n.serial = c.onu_serial)",
@@ -226,6 +241,7 @@ async def apply(pool: asyncpg.Pool, tenant_id, batch: Batch, now: datetime | Non
         "created": counts["created"], "updated": counts["updated"], "moved": moved, "removed": removed,
         "cancelled": batch.cancelled, "no_serial": batch.no_serial, "duplicates": batch.duplicates,
         "no_coords": batch.no_coords, "unmatched": unmatched,
+        "cto_linked": cto_linked, "cto_missing": cto_missing,
     }
 
 

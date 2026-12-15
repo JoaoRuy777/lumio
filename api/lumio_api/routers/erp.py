@@ -34,6 +34,8 @@ class ErpStats(BaseModel):
     duplicates: int = 0
     no_coords: int = 0
     unmatched: int = 0           # clientes do ERP sem ONU coletada com o mesmo serial
+    cto_linked: int = 0          # ligados à CTO pelo nome (splitter_name)
+    cto_missing: int = 0         # com CTO no ERP que não está cadastrada na Lumio
 
 
 class ErpIntegration(BaseModel):

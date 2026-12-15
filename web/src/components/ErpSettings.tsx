@@ -102,6 +102,8 @@ export function ErpSettings() {
                   {s.removed ? `, ${n(s.removed)} removidos` : ""}). Fora: {n(s.cancelled)} cancelados, {n(s.no_serial)} sem serial,{" "}
                   {n(s.duplicates)} serial repetido. {n(s.no_coords)} sem coordenadas (não aparecem no mapa);{" "}
                   {n(s.unmatched)} ainda sem ONU coletada na Lumio.
+                  {s.cto_linked !== undefined &&
+                    ` ${n(s.cto_linked)} ligados à CTO${s.cto_missing ? ` (${n(s.cto_missing)} com CTO que não está cadastrada na Lumio)` : ""}.`}
                 </p>
               )}
             </div>
