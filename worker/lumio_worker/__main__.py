@@ -104,6 +104,10 @@ async def notify_main() -> None:
         telegram_api_url=os.environ.get("TELEGRAM_API_URL") or None,
         redis=redis_client,
     )
+    # clientes vindos da API de conexões do ERP (tarefa à parte: a leitura leva alguns segundos)
+    from .erp_sync import ErpSync
+    erp = ErpSync(pool, os.environ["LUMIO_SECRET_KEY"], allow_private=notifier.allow_private)
+    asyncio.create_task(erp.run())
     log.info("notificador no ar (SMTP %s)", smtp.host or "não configurado")
     await notifier.run()
 

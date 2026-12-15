@@ -42,7 +42,7 @@ async def test_importa_csv_com_ponto_e_virgula_e_atualiza(client, net):
 
 async def test_csv_sem_colunas_obrigatorias(client, net):
     resp = await client.post("/api/customers/import", headers=net["headers"], json={"csv": "nome;telefone\nX;1\n"})
-    assert resp.status_code == 422 and "serial e nome" in resp.json()["detail"]
+    assert resp.status_code == 422 and "coluna serial" in resp.json()["detail"]
 
 
 async def test_rompimento_mostra_clientes_e_mapa(client, net):

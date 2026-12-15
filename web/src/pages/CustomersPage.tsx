@@ -53,12 +53,13 @@ function Importer({ onDone }: { onDone: () => void }) {
     <Card title="Importar clientes">
       <div className="space-y-3 p-4 text-sm">
         <p className="text-slate-600">
-          CSV com uma linha por cliente. Obrigatórios: <b>serial</b> da ONU e <b>nome</b>. Opcionais: código, telefone, endereço, bairro,
+          CSV com uma linha por cliente. Obrigatórios: <b>serial</b> da ONU e <b>nome</b> (o nome só para cliente novo). Opcionais: código, telefone, endereço, bairro,
           cidade, plano, latitude e longitude (para o mapa), e <b>cto</b> e <b>porta</b> onde o drop está ligado (cadastre as{" "}
           <Link to="/ctos" className="font-medium text-brand-600 hover:underline">
             CTOs
           </Link>{" "}
-          antes). Separador ";" ou ","; quem já existe (mesmo serial) é atualizado.
+          antes). Separador ";" ou ","; de quem já existe (mesmo serial), só mudam as colunas que estão no arquivo: um CSV só com{" "}
+          <b>serial;telefone</b> completa os telefones sem mexer no resto.
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <label

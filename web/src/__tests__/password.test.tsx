@@ -57,6 +57,7 @@ describe("senha", () => {
       "POST /auth/password": () => ({ json: { access_token: "token-novo", token_type: "bearer" } }),
       "GET /status-page": () => ({ json: { enabled: false, slug: "provedor-a" } }),
       "GET /acs-link": () => ({ json: { url: null } }),
+      "GET /erp-integration": () => ({ json: { url: null, username: null, has_password: false, has_token: false, enabled: false, sync_at: null, tried_at: null, requested: false, sync_error: null, stats: null, customers: 0 } }),
     });
     renderWithQuery(<AccountPage me={me} />);
     await userEvent.type(screen.getByLabelText("Senha atual"), "senha-forte-123");

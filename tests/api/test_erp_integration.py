@@ -1,0 +1,220 @@
+"""Clientes do ERP: o admin configura o acesso à API de conexões (formato do connections_maps.php
+da Way), o notificador lê a lista (ERP falso, httpx.MockTransport) e mantém os clientes em dia,
+sem apagar o que foi completado por CSV. Também a importação CSV parcial."""
+
+import httpx
+import pytest
+
+from lumio_worker.erp_sync import ErpSync, build_customers, normalize_serial, parse_coord
+
+from .conftest import needs_db, signup
+from .test_customers import serials
+from .test_dashboard import get, net  # noqa: F401
+
+URL = "https://erp.provedor.test/connections_maps.php"
+CREDS = {"url": URL, "username": "lumio", "password": "senha-do-erp", "token": "token-do-erp"}
+
+
+def conexao(serial, nome, contrato, status="Normal", modified="2026-12-01 10:00:00", **kw):
+    base = {"id": contrato, "nome": nome, "contract_id": contrato, "username": f"pppoe{contrato}",
+            "equipment_serial_number": serial, "street": "Rua das Palmeiras", "street_number": "120",
+            "address_complement": None, "neighborhood": "Centro", "city": "Marília", "state": "SP",
+            "lat": "-22.2140", "lng": "-49.9460", "v_status": status, "created": "2020-01-01 00:00:00",
+            "modified": modified, "splitter_name": "C001"}
+    return {**base, **kw}
+
+
+class FakeErp:
+    def __init__(self):
+        self.conexoes: list[dict] = []
+        self.status = 200
+        self.requests: list[httpx.Request] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.status != 200:
+            return httpx.Response(self.status, json={"success": "Acesso negado"})
+        return httpx.Response(200, json={"success": "Dados encontrados", "resultados": len(self.conexoes or []),
+                                         "conexoes": self.conexoes})
+
+
+@pytest.fixture
+def erp():
+    return FakeErp()
+
+
+@pytest.fixture
+def syncer(pool, settings, erp):
+    http = httpx.AsyncClient(transport=httpx.MockTransport(erp.handler))
+    return ErpSync(pool, settings.secret_key, allow_private=True, http=http)
+
+
+# ------------------------------------------------------------------ regras puras
+
+def test_normaliza_serial_como_o_coletor():
+    assert normalize_serial("hwtc-1a2b3c4d") == "HWTC1A2B3C4D"
+    assert normalize_serial("485754431A2B3C4D") == "HWTC1A2B3C4D"     # Huawei em hexadecimal
+    assert normalize_serial("4857544C1A2B3C4D") == "HWTL1A2B3C4D"
+    assert normalize_serial("0011223344556677") == "0011223344556677"  # hex que não é fabricante: fica
+    assert normalize_serial(" FHTT 0a1b2c3d ") == "FHTT0A1B2C3D"
+    assert normalize_serial("") is None and normalize_serial(None) is None and normalize_serial("abc") is None
+
+
+def test_coordenadas():
+    assert parse_coord("-22,2140", -90, 90) == -22.214
+    assert parse_coord("-22.2140", -90, 90) == -22.214
+    assert parse_coord("0", -90, 90) is None
+    assert parse_coord("-122", -90, 90) is None
+    assert parse_coord("abc", -90, 90) is None
+    assert parse_coord(None, -90, 90) is None
+
+
+def test_monta_clientes_sem_cancelados_e_sem_serial_repetido():
+    b = build_customers([
+        conexao("HWTC00000001", "Ana", 1),
+        conexao("HWTC00000002", "Bruno", 2, status="Cancelado"),
+        conexao(None, "Sem serial", 3),
+        conexao("HWTC00000004", "Carla antiga", 4, status="Bloqueio Financeiro", modified="2026-12-10 00:00:00"),
+        conexao("hwtc00000004", "Carla", 5, modified="2026-11-01 00:00:00"),        # Normal ganha de bloqueado
+        conexao("HWTC00000006", "Davi velho", 6, modified="2026-01-01 00:00:00"),
+        conexao("HWTC00000006", "Davi", 7, modified="2026-06-01 00:00:00"),         # o mais recente ganha
+        conexao("HWTC00000008", "Eva", 8, lat="-22,3", lng=""),                     # coordenada incompleta
+        conexao("HWTC00000009", "Fábio", 9, street=None),
+    ])
+    c = b.customers
+    assert sorted(c) == ["HWTC00000001", "HWTC00000004", "HWTC00000006", "HWTC00000008", "HWTC00000009"]
+    assert (b.fetched, b.cancelled, b.no_serial, b.duplicates, b.no_coords) == (9, 1, 1, 2, 1)
+    assert c["HWTC00000004"]["name"] == "Carla" and c["HWTC00000004"]["code"] == "5"
+    assert c["HWTC00000006"]["name"] == "Davi"
+    assert c["HWTC00000001"]["address"] == "Rua das Palmeiras, 120"
+    assert (c["HWTC00000008"]["lat"], c["HWTC00000008"]["lon"]) == (None, None)
+    assert c["HWTC00000009"]["address"] is None
+
+
+# ------------------------------------------------------------------ painel + sincronização
+
+@needs_db
+async def test_configura_sincroniza_e_mantem_em_dia(client, net, pool, erp, syncer):
+    h = net["headers"]
+    onus = await serials(client, net)
+    a, b = onus[("0/1/0", 0)], onus[("0/1/1", 3)]
+
+    off = (await client.get("/api/erp-integration", headers=h)).json()
+    assert (off["enabled"], off["customers"], off["stats"]) == (False, 0, None)
+    assert (await client.post("/api/erp-integration/sync", headers=h)).status_code == 409
+    resp = await client.put("/api/erp-integration", headers=h, json={"url": URL, "username": "lumio"})
+    assert resp.status_code == 422                                  # sem senha e token
+
+    resp = await client.put("/api/erp-integration", headers=h, json=CREDS)
+    assert resp.status_code == 200, resp.text
+    cfg = resp.json()
+    assert (cfg["enabled"], cfg["has_password"], cfg["has_token"], cfg["requested"]) == (True, True, True, True)
+    assert "senha-do-erp" not in resp.text and "token-do-erp" not in resp.text
+    stored = await pool.fetchrow("SELECT erp_api_password_enc, erp_api_token_enc FROM tenants")
+    assert "senha-do-erp" not in stored["erp_api_password_enc"] and "token-do-erp" not in stored["erp_api_token_enc"]
+
+    erp.conexoes = [
+        conexao(a["serial"], "Maria Souza", 101),
+        conexao(a["serial"][:4].encode().hex().upper() + a["serial"][4:], "Maria (repetida)", 100,
+                modified="2025-01-01 00:00:00"),
+        conexao(b["serial"], "João Lima", 102, lat="-22,215", lng="-49,947"),
+        conexao("HWTCAAAA0001", "Cliente sem ONU", 103),
+        conexao("HWTCAAAA0002", "Cancelado", 104, status="Cancelado"),
+    ]
+    assert await syncer.run_once() == 1
+    req = erp.requests[-1]
+    assert (req.method, str(req.url)) == ("GET", URL)
+    assert (req.headers["Usuario"], req.headers["Senha"], req.headers["Token"]) == ("lumio", "senha-do-erp", "token-do-erp")
+    assert await syncer.run_once() == 0                             # só de novo depois de 1 hora
+
+    cfg = (await client.get("/api/erp-integration", headers=h)).json()
+    assert (cfg["sync_error"], cfg["requested"], cfg["customers"]) == (None, False, 3)
+    s = cfg["stats"]
+    assert (s["fetched"], s["customers"], s["created"], s["updated"], s["cancelled"], s["duplicates"], s["unmatched"]) \
+        == (5, 3, 3, 0, 1, 1, 1)
+    [maria] = (await get(client, net, "/customers", q="maria"))["items"]
+    assert (maria["name"], maria["code"], maria["onu_id"], maria["state"]) == ("Maria Souza", "101", a["id"], "online")
+    assert maria["address"] == "Rua das Palmeiras, 120" and maria["lat"] == -22.214
+    [joao] = (await get(client, net, "/customers", q="joão"))["items"]
+    assert (joao["lat"], joao["lon"]) == (-22.215, -49.947)
+    joao_id = joao["id"]
+
+    # telefone e plano completados por CSV parcial (só as colunas do arquivo mudam)
+    csv = f"serial;telefone;plano\n{a['serial']};(14) 99999-0000;500 Mega\nHWTCNOVO0001;(14) 98888-0000;\n"
+    r = (await client.post("/api/customers/import", headers=h, json={"csv": csv})).json()
+    assert (r["created"], r["updated"]) == (0, 1)
+    assert [e["line"] for e in r["errors"]] == [3]                  # cliente novo sem nome
+    [maria] = (await get(client, net, "/customers", q="maria"))["items"]
+    assert (maria["name"], maria["phone"], maria["plan"], maria["address"]) == \
+        ("Maria Souza", "(14) 99999-0000", "500 Mega", "Rua das Palmeiras, 120")
+
+    # 1 hora depois: Maria mudou de endereço, João trocou de ONU, o sem ONU cancelou
+    erp.conexoes = [
+        conexao(a["serial"], "Maria Souza", 101, street="Av. Sampaio Vidal", street_number="900", lat="", lng=""),
+        conexao("HWTCBBBB0003", "João Lima", 102),
+    ]
+    await pool.execute("UPDATE tenants SET erp_sync_tried_at = now() - interval '61 minutes'")
+    assert await syncer.run_once() == 1
+    s = (await client.get("/api/erp-integration", headers=h)).json()["stats"]
+    assert (s["created"], s["updated"], s["moved"], s["removed"]) == (0, 2, 1, 1)
+    [maria] = (await get(client, net, "/customers", q="maria"))["items"]
+    assert (maria["address"], maria["phone"], maria["lat"]) == ("Av. Sampaio Vidal, 900", "(14) 99999-0000", -22.214)
+    [joao] = (await get(client, net, "/customers", q="joão"))["items"]
+    assert (joao["serial"], joao["id"], joao["onu_id"]) == ("HWTCBBBB0003", joao_id, None)   # o mesmo cliente
+    assert (await get(client, net, "/customers", q="sem onu"))["total"] == 0
+
+    # cliente de CSV não é removido pela sincronização
+    await client.post("/api/customers/import", headers=h, json={"csv": "serial;nome\nHWTCCSV00001;Cliente do CSV\n"})
+    await client.post("/api/erp-integration/sync", headers=h)
+    assert await syncer.run_once() == 1
+    assert (await get(client, net, "/customers", q="do csv"))["total"] == 1
+
+
+@needs_db
+async def test_falhas_ficam_registradas_sem_segredos(client, net, pool, erp, syncer):
+    h = net["headers"]
+    await client.put("/api/erp-integration", headers=h, json=CREDS)
+    erp.status = 401
+    await syncer.run_once()
+    cfg = (await client.get("/api/erp-integration", headers=h)).json()
+    assert "recusou o acesso" in cfg["sync_error"]
+    assert "senha-do-erp" not in cfg["sync_error"] and "token-do-erp" not in cfg["sync_error"]
+    assert await syncer.run_once() == 0                             # nova tentativa só em 15 minutos
+    await pool.execute("UPDATE tenants SET erp_sync_tried_at = now() - interval '16 minutes'")
+    erp.status = 200
+    erp.conexoes = [conexao(f"HWTC{i:08X}", f"Cliente {i}", i) for i in range(200)]
+    assert await syncer.run_once() == 1
+    cfg = (await client.get("/api/erp-integration", headers=h)).json()
+    assert (cfg["sync_error"], cfg["customers"]) == (None, 200)
+
+    # lista que encolheu demais (ERP com problema): não aplica nada
+    erp.conexoes = erp.conexoes[:50]
+    await client.post("/api/erp-integration/sync", headers=h)
+    await syncer.run_once()
+    cfg = (await client.get("/api/erp-integration", headers=h)).json()
+    assert "menos da metade" in cfg["sync_error"] and cfg["customers"] == 200
+
+    # resposta fora do formato
+    erp.conexoes = None
+    await client.post("/api/erp-integration/sync", headers=h)
+    await syncer.run_once()
+    assert "conexoes" in (await client.get("/api/erp-integration", headers=h)).json()["sync_error"]
+
+    # desligar apaga o acesso e para de sincronizar (os clientes ficam)
+    cfg = (await client.put("/api/erp-integration", headers=h, json={"url": ""})).json()
+    assert (cfg["enabled"], cfg["has_password"], cfg["has_token"], cfg["customers"]) == (False, False, False, 200)
+    assert await syncer.run_once() == 0
+
+
+@needs_db
+async def test_so_admin_e_so_o_proprio_provedor(client, net, pool, erp, syncer):
+    await client.put("/api/erp-integration", headers=net["headers"], json=CREDS)
+    other = await signup(client, company="Provedor B", email="admin@b.com.br")
+    cfg = (await client.get("/api/erp-integration", headers=other)).json()
+    assert (cfg["enabled"], cfg["url"]) == (False, None)
+    erp.conexoes = [conexao("HWTC00000001", "Ana", 1)]
+    await syncer.run_once()
+    assert (await client.get("/api/customers", headers=other)).json()["total"] == 0
+    assert (await client.get("/api/customers", headers=net["headers"])).json()["total"] == 1
+    audit = await pool.fetchval("SELECT count(*) FROM audit_log WHERE action = 'erp.integration'")
+    assert audit == 1

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import unicodedata
 from typing import Annotated, Literal
 from uuid import UUID
@@ -181,9 +182,22 @@ def _coord(value: str, lo: float, hi: float) -> float | None:
     return v
 
 
-def parse_csv(text: str) -> tuple[list[tuple[int, dict]], list[ImportError_], bool, bool]:
-    """Linhas válidas, erros e se o arquivo traz as colunas de CTO e de "não enviar WhatsApp"
-    (sem elas, o que já está no cadastro de quem existe fica como está)."""
+def normalize_serial(raw: str) -> str:
+    """'hwtc-1a2b3c4d' e '485754431A2B3C4D' -> 'HWTC1A2B3C4D' (como o coletor grava)."""
+    s = re.sub(r"[^0-9A-Za-z]", "", raw).upper()
+    if re.fullmatch(r"[0-9A-F]{16}", s):
+        try:
+            vendor = bytes.fromhex(s[:8]).decode("ascii")
+        except UnicodeDecodeError:
+            vendor = ""
+        if re.fullmatch(r"[A-Z]{4}", vendor):
+            s = vendor + s[8:]
+    return s
+
+
+def parse_csv(text: str) -> tuple[list[tuple[int, dict]], list[ImportError_], set[str]]:
+    """Linhas válidas, erros e as colunas que o arquivo traz: de quem já existe, só essas
+    mudam (as outras ficam como estão no cadastro). Nome só é obrigatório para cliente novo."""
     text = text.lstrip("﻿")
     first = text.split("\n", 1)[0]
     delimiter = ";" if first.count(";") > first.count(",") else ","
@@ -196,20 +210,20 @@ def parse_csv(text: str) -> tuple[list[tuple[int, dict]], list[ImportError_], bo
         for field, aliases in COLUMNS.items():
             if _norm(h) in aliases and field not in index:
                 index[field] = i
-    if "serial" not in index or "name" not in index:
+    if "serial" not in index:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
-                            "o CSV precisa das colunas serial e nome (veja o modelo na tela de Clientes)")
+                            "o CSV precisa da coluna serial (veja o modelo na tela de Clientes)")
     rows, errors = [], []
     for line_no, cells in enumerate(reader, start=2):
         if not any(c.strip() for c in cells):
             continue
         get = lambda f: cells[index[f]].strip() if f in index and index[f] < len(cells) else ""  # noqa: E731
         try:
-            serial, name = get("serial").upper(), get("name")
-            if not serial or not name:
-                raise ValueError("serial e nome são obrigatórios")
+            serial, name = normalize_serial(get("serial")), get("name")
+            if not serial:
+                raise ValueError("serial é obrigatório")
             rows.append((line_no, {
-                "serial": serial, "name": name[:200], "code": get("code") or None, "phone": get("phone") or None,
+                "serial": serial, "name": name[:200] or None, "code": get("code") or None, "phone": get("phone") or None,
                 "address": get("address") or None, "district": get("district") or None, "city": get("city") or None,
                 "plan": get("plan") or None, "lat": _coord(get("lat"), -90, 90), "lon": _coord(get("lon"), -180, 180),
                 "cto": get("cto") or None, "cto_port": _port(get("cto_port")),
@@ -219,7 +233,7 @@ def parse_csv(text: str) -> tuple[list[tuple[int, dict]], list[ImportError_], bo
             errors.append(ImportError_(line=line_no, error=str(e)))
     if len(rows) > 50_000:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "máximo de 50 mil clientes por arquivo")
-    return rows, errors, "cto" in index, "opt_out" in index
+    return rows, errors, set(index)
 
 
 def _port(value: str) -> int | None:
@@ -270,13 +284,28 @@ async def _link_ctos(db, rows: list[tuple[int, dict]], errors: list[ImportError_
 @router.post("/customers/import", response_model=ImportResult,
              summary="Importa clientes de um CSV (serial;nome;telefone;endereco;bairro;cidade;plano;latitude;longitude)")
 async def import_customers(body: ImportIn, user: Admin, db: TenantDb, request: Request) -> ImportResult:
-    rows, errors, has_cto, has_opt_out = parse_csv(body.csv)
-    if has_cto:
+    rows, errors, present = parse_csv(body.csv)
+    existing = {r["onu_serial"] for r in await db.fetch(
+        "SELECT onu_serial FROM customers WHERE onu_serial = ANY($1::text[])", [r["serial"] for _, r in rows])}
+    ok = []
+    for line, r in rows:
+        if r["name"] is None and r["serial"] not in existing:
+            errors.append(ImportError_(line=line, error=f"cliente novo ({r['serial']}): o nome é obrigatório"))
+        else:
+            ok.append((line, r))
+    rows = ok
+    if "cto" in present:
         rows = await _link_ctos(db, rows, errors)
-        errors.sort(key=lambda e: e.line)
-    cto_set = ", cto_id = EXCLUDED.cto_id, cto_port = EXCLUDED.cto_port" if has_cto else ""
-    if has_opt_out:
-        cto_set += ", whatsapp_opt_out = EXCLUDED.whatsapp_opt_out"
+    errors.sort(key=lambda e: e.line)
+    # de quem já existe, muda só o que veio no arquivo (o resto pode ter vindo do ERP ou de outro CSV)
+    sets = ["name = coalesce(nullif(EXCLUDED.name, ''), customers.name)"]
+    sets += [f"{f} = EXCLUDED.{f}" for f in ("code", "phone", "address", "district", "city", "plan") if f in present]
+    if "lat" in present or "lon" in present:
+        sets += ["lat = EXCLUDED.lat", "lon = EXCLUDED.lon"]
+    if "cto" in present:
+        sets += ["cto_id = EXCLUDED.cto_id", "cto_port = EXCLUDED.cto_port"]
+    if "opt_out" in present:
+        sets.append("whatsapp_opt_out = EXCLUDED.whatsapp_opt_out")
     created = updated = 0
     for _, r in rows:
         inserted = await db.fetchval(
@@ -284,12 +313,9 @@ async def import_customers(body: ImportIn, user: Admin, db: TenantDb, request: R
             INSERT INTO customers (tenant_id, onu_serial, code, name, phone, address, district, city, plan, lat, lon,
                                    cto_id, cto_port, whatsapp_opt_out)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-            ON CONFLICT (tenant_id, onu_serial) DO UPDATE SET
-                code = EXCLUDED.code, name = EXCLUDED.name, phone = EXCLUDED.phone, address = EXCLUDED.address,
-                district = EXCLUDED.district, city = EXCLUDED.city, plan = EXCLUDED.plan,
-                lat = EXCLUDED.lat, lon = EXCLUDED.lon{cto_set}, updated_at = now()
+            ON CONFLICT (tenant_id, onu_serial) DO UPDATE SET {", ".join(sets)}, updated_at = now()
             RETURNING (xmax = 0)
-            """, user.tenant_id, r["serial"], r["code"], r["name"], r["phone"], r["address"], r["district"],
+            """, user.tenant_id, r["serial"], r["code"], r["name"] or "", r["phone"], r["address"], r["district"],
             r["city"], r["plan"], r["lat"], r["lon"], r.get("cto_id"), r.get("cto_port"), r["opt_out"])
         created += inserted
         updated += not inserted

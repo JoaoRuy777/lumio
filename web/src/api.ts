@@ -366,6 +366,34 @@ export interface AcsIntegration {
   matched: number;
 }
 
+export interface ErpStats {
+  fetched: number;
+  customers: number;
+  created: number;
+  updated: number;
+  moved: number;
+  removed: number;
+  cancelled: number;
+  no_serial: number;
+  duplicates: number;
+  no_coords: number;
+  unmatched: number;
+}
+
+export interface ErpIntegration {
+  url: string | null;
+  username: string | null;
+  has_password: boolean;
+  has_token: boolean;
+  enabled: boolean;
+  sync_at: string | null;
+  tried_at: string | null;
+  requested: boolean;
+  sync_error: string | null;
+  stats: ErpStats | null;
+  customers: number;
+}
+
 export interface Readings {
   items: { ts: string; rx_dbm: number | null; tx_dbm: number | null }[];
   bucket_s: number;

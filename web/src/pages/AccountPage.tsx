@@ -4,6 +4,7 @@ import { Button, Card, Field, inputClass } from "../components/ui";
 import { roleLabel } from "./UsersPage";
 import { StatusPageSettings } from "../components/StatusPageSettings";
 import { AcsSettings } from "../components/AcsSettings";
+import { ErpSettings } from "../components/ErpSettings";
 import { TelegramAccount } from "../components/TelegramAccount";
 
 export function AccountPage({ me }: { me: Me }) {
@@ -97,6 +98,7 @@ export function AccountPage({ me }: { me: Me }) {
       <TelegramAccount me={me} />
       {me.role === "admin" && <StatusPageSettings />}
       {me.role === "admin" && <AcsSettings />}
+      {me.role === "admin" && <ErpSettings />}
     </div>
   );
 }

@@ -50,6 +50,8 @@ ACTION_LABEL = {
     "status_page.update": "Alterou a página pública de status",
     "acs.update": "Alterou o endereço do ACS TR-069",
     "acs.integration": "Alterou o acesso à API do ACS TR-069",
+    "erp.integration": "Alterou o acesso à API de clientes do ERP",
+    "erp.sync": "Pediu sincronização dos clientes do ERP",
     "whatsapp.create": "Cadastrou conta de WhatsApp",
     "whatsapp.update": "Alterou conta de WhatsApp",
     "whatsapp.delete": "Removeu conta de WhatsApp",
