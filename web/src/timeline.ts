@@ -1,5 +1,5 @@
 // Linha do tempo do mapa: o estado da rede num instante, a partir das quedas.
-import type { Customer, CtoState, MapData } from "./api";
+import type { CtoState, MapCustomer, MapData } from "./api";
 
 export interface Outage {
   customer_id: string;
@@ -52,7 +52,7 @@ const downAt = (spans: Span[] | undefined, t: number) => !!spans?.some((s) => s.
  * os demais voltam ao estado de agora, sem o "sem serviço" atual. As CTOs seguem os clientes.
  */
 export function mapAt(data: MapData, spans: Map<string, Span[]>, t: number): MapData {
-  const customers: Customer[] = data.customers.map((c) => {
+  const customers: MapCustomer[] = data.customers.map((c) => {
     const down = downAt(spans.get(c.id), t);
     if (down) return c.state === "offline" ? c : { ...c, state: "offline" };
     return c.state === "offline" ? { ...c, state: "online", ticket_id: null } : c;
@@ -79,7 +79,7 @@ export function mapAt(data: MapData, spans: Map<string, Span[]>, t: number): Map
 }
 
 /** Levas de quedas em ordem, com o lugar mais afetado (CTO ou OLT · PON). */
-export function timelineEvents(outages: Outage[], customers: Customer[]): TimelineEvent[] {
+export function timelineEvents(outages: Outage[], customers: MapCustomer[]): TimelineEvent[] {
   const who = new Map(customers.map((c) => [c.id, c]));
   const sorted = [...outages].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
   const groups: Outage[][] = [];

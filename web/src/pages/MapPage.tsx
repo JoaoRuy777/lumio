@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { api, type Customer, type CustomerState, type HeatLayerName, type MapData } from "../api";
+import { api, fetchMap, type CustomerState, type HeatLayerName, type MapCustomer, type MapData } from "../api";
 import { Card, Loading } from "../components/ui";
 import { NetworkMap, type FocusTarget, type PickPoint } from "../components/NetworkMap";
 import { ViabilityPanel } from "../components/ViabilityPanel";
@@ -61,7 +61,7 @@ export function MapPage() {
     error,
   } = useQuery({
     queryKey: ["map"],
-    queryFn: () => api<MapData>("/map"),
+    queryFn: fetchMap,
     refetchInterval: 20_000,
   });
   const filtered = useMemo(() => (raw ? filterMap(raw, { olt, pon, district, ticket }) : undefined), [raw, olt, pon, district, ticket]);
@@ -125,7 +125,7 @@ export function MapPage() {
   }, [data]);
   // sem serviço, agrupados pelo chamado (um rompimento = um grupo)
   const down = useMemo(() => {
-    const groups = new Map<string, Customer[]>();
+    const groups = new Map<string, MapCustomer[]>();
     for (const c of data?.customers ?? []) {
       if (c.state !== "offline") continue;
       const key = c.ticket_id ?? `${c.olt_name} ${c.pon}`;
@@ -151,7 +151,7 @@ export function MapPage() {
     setFocus({ lat: c.lat, lon: c.lon, key: Date.now() });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctoParam, !!raw]);
-  const go = (c: Customer) => c.lat !== null && c.lon !== null && setFocus({ lat: c.lat, lon: c.lon, key: Date.now() });
+  const go = (c: MapCustomer) => c.lat !== null && c.lon !== null && setFocus({ lat: c.lat, lon: c.lon, key: Date.now() });
   const ctos = data?.ctos ?? [];
   const ctoCounts = { ok: 0, partial: 0, down: 0, empty: 0 };
   for (const t of ctos) ctoCounts[t.state] += 1;

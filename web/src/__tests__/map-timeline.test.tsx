@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { Customer, Cto, MapData } from "../api";
+import { encodeMap, type Customer, type Cto, type MapData } from "../api";
 import { mapAt, spansByCustomer, timelineEvents, type TimelineData } from "../timeline";
 import { mockApi, renderWithQuery } from "./helpers";
 
@@ -79,7 +79,7 @@ describe("mapa: filtros, chamado e linha do tempo", () => {
   const shown = () => screen.getByLabelText("Mapa da rede").textContent ?? "";
 
   it("filtra por OLT, PON e bairro", async () => {
-    mockApi({ "GET /map": () => ({ json: map }) });
+    mockApi({ "GET /map": () => ({ json: encodeMap(map) }) });
     const { MapPage } = await import("../pages/MapPage");
     renderWithQuery(<MapPage />);
     await userEvent.selectOptions(await screen.findByLabelText("Filtrar por OLT"), "olt-1");
@@ -93,7 +93,7 @@ describe("mapa: filtros, chamado e linha do tempo", () => {
   });
 
   it("abre só os clientes do chamado", async () => {
-    mockApi({ "GET /map": () => ({ json: map }) });
+    mockApi({ "GET /map": () => ({ json: encodeMap(map) }) });
     const { MapPage } = await import("../pages/MapPage");
     renderWithQuery(<MapPage />, { route: "/mapa?chamado=t1" });
     await waitFor(() => expect(shown()).toBe("Ana:offline | CTO-01:partial"));
@@ -104,7 +104,7 @@ describe("mapa: filtros, chamado e linha do tempo", () => {
   });
 
   it("volta no tempo e lista as levas de quedas", async () => {
-    const calls = mockApi({ "GET /map": () => ({ json: map }), "GET /map/timeline": () => ({ json: tl }) });
+    const calls = mockApi({ "GET /map": () => ({ json: encodeMap(map) }), "GET /map/timeline": () => ({ json: tl }) });
     const { MapPage } = await import("../pages/MapPage");
     renderWithQuery(<MapPage />);
     await userEvent.click(await screen.findByRole("button", { name: "Linha do tempo" }));

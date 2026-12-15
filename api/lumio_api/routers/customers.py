@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
+import time
 import unicodedata
 from typing import Annotated, Literal
 from uuid import UUID
@@ -15,8 +17,8 @@ from pydantic import BaseModel, Field
 
 from .. import trend
 from ..audit import audit
-from ..deps import Admin, TenantDb, User
-from .ctos import CtoOut, fetch_ctos
+from ..deps import Admin, TenantDb, User, settings
+from .ctos import fetch_ctos
 
 router = APIRouter(tags=["clientes e mapa"])
 
@@ -79,12 +81,6 @@ class MapOlt(BaseModel):
     onus_total: int
     onus_online: int
     open_alarms: int
-
-
-class MapOut(BaseModel):
-    olts: list[MapOlt]
-    customers: list[CustomerOut]
-    ctos: list[CtoOut] = []
 
 
 CUSTOMER_SELECT = """
@@ -341,10 +337,30 @@ async def delete_customer(customer_id: UUID, user: Admin, db: TenantDb, request:
 
 # ------------------------------------------------------------------ mapa
 
-@router.get("/map", response_model=MapOut, summary="OLTs e clientes com coordenadas, com o estado de cada um")
-async def network_map(user: User, db: TenantDb) -> MapOut:
-    customers = [to_customer(r) for r in await db.fetch(
-        f"SELECT * FROM ({CUSTOMER_SELECT}) x WHERE x.lat IS NOT NULL AND x.lon IS NOT NULL")]
+# Colunas do /map. Cada cliente vira uma posição nas listas; as colunas com poucos valores
+# diferentes (estado, OLT, PON, bairro, CTO, chamado) vão como {"v": valores, "i": índices}.
+# Com 77 mil clientes, objetos com a ficha inteira davam 32 MB; assim, cerca de 7 MB.
+MAP_PLAIN = ("id", "name", "phone")
+MAP_CODED = ("state", "olt_id", "olt_name", "pon", "district", "ticket_id", "cto_id", "cto_name")
+MAP_SQL = f"""
+    SELECT x.id::text AS id, x.name, x.phone, round(x.lat::numeric, 6)::float8 AS lat, round(x.lon::numeric, 6)::float8 AS lon,
+           x.state, x.olt_id::text AS olt_id, x.olt_name, x.pon, x.district, x.ticket_id::text AS ticket_id,
+           x.cto_id::text AS cto_id, x.cto_name
+    FROM ({CUSTOMER_SELECT}) x WHERE x.lat IS NOT NULL AND x.lon IS NOT NULL
+"""
+
+
+def map_columns(rows) -> dict:
+    """Clientes do mapa em colunas (o painel remonta os objetos: api.ts, decodeMap)."""
+    out: dict = {k: [r[k] for r in rows] for k in (*MAP_PLAIN, "lat", "lon")}
+    for k in MAP_CODED:
+        index: dict = {}
+        out[k] = {"i": [index.setdefault(r[k], len(index)) for r in rows], "v": list(index)}
+    return out
+
+
+async def _build_map(db) -> bytes:
+    rows = await db.fetch(MAP_SQL)
     olts = []
     for o in await db.fetch(
             "SELECT o.id, o.name, o.lat, o.lon, o.reachable, "
@@ -354,13 +370,46 @@ async def network_map(user: User, db: TenantDb) -> MapOut:
             "AS open_alarms FROM olts o ORDER BY o.name"):
         lat, lon, located = o["lat"], o["lon"], o["lat"] is not None and o["lon"] is not None
         if not located:      # sem coordenada: centro dos clientes dela
-            mine = [c for c in customers if c.olt_id == o["id"]]
+            oid = str(o["id"])
+            mine = [r for r in rows if r["olt_id"] == oid]
             if mine:
-                lat = sum(c.lat for c in mine) / len(mine)
-                lon = sum(c.lon for c in mine) / len(mine)
+                lat = sum(r["lat"] for r in mine) / len(mine)
+                lon = sum(r["lon"] for r in mine) / len(mine)
         olts.append(MapOlt(id=o["id"], name=o["name"], lat=lat, lon=lon, located=located, reachable=o["reachable"],
                            onus_total=o["onus_total"], onus_online=o["onus_online"], open_alarms=o["open_alarms"]))
-    return MapOut(olts=olts, customers=customers, ctos=await fetch_ctos(db))
+    ctos = await fetch_ctos(db)
+    return json.dumps({
+        "olts": [o.model_dump(mode="json") for o in olts],
+        "ctos": [c.model_dump(mode="json") for c in ctos],
+        "customers": map_columns(rows),
+    }, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+@router.get("/map", summary="OLTs, CTOs e clientes com coordenadas, com o estado de cada um",
+            description="Os clientes vêm em colunas: listas id, name, phone, lat e lon (uma posição por cliente) e, "
+                        "para state, olt_id, olt_name, pon, district, ticket_id, cto_id e cto_name, "
+                        '{"v": valores distintos, "i": índice do valor de cada cliente}. '
+                        "A ficha completa de um cliente está em /customers/{id}.")
+async def network_map(user: User, db: TenantDb, request: Request) -> Response:
+    ttl = settings(request).map_cache_s
+    cache: dict = request.app.state.__dict__.setdefault("map_cache", {})
+    hit = cache.get(user.tenant_id)
+    now = time.monotonic()
+    if ttl > 0 and hit and hit[0] > now:
+        body = hit[1]
+    else:
+        body = await _build_map(db)
+        if ttl > 0:
+            cache[user.tenant_id] = (now + ttl, body)
+    return Response(body, media_type="application/json")
+
+
+@router.get("/customers/{customer_id}", response_model=CustomerOut, summary="Ficha de um cliente (o balão do mapa)")
+async def get_customer(customer_id: UUID, user: User, db: TenantDb) -> CustomerOut:
+    row = await db.fetchrow(f"SELECT * FROM ({CUSTOMER_SELECT}) x WHERE x.id = $1", customer_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "cliente não encontrado")
+    return to_customer(row)
 
 
 @router.get("/onus-at-risk", summary="ONUs com sinal piorando: devem passar do limite de alarme em até 7 dias")

@@ -22,7 +22,7 @@ SERVICE_TOKEN = "token-de-servico-dos-testes"
 def settings(test_db_url) -> Settings:
     return Settings(
         database_url=test_db_url, jwt_secret="segredo-jwt-dos-testes-com-32-bytes-ou-mais", secret_key=Fernet.generate_key().decode(),
-        service_token=SERVICE_TOKEN, db_role="lumio_app", snmp_timeout=0.5, snmp_retries=0,
+        service_token=SERVICE_TOKEN, db_role="lumio_app", snmp_timeout=0.5, snmp_retries=0, map_cache_s=0,
     )
 
 

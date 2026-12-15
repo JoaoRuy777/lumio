@@ -1,7 +1,7 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
-import type { Customer, CustomerState, Cto, MapData, MapOlt } from "../api";
+import { api, type Customer, type CustomerState, type Cto, type MapCustomer, type MapData, type MapOlt } from "../api";
 import { dbm } from "../format";
 import { HeatLayer, type HeatDatum } from "./heatLayer";
 
@@ -32,6 +32,28 @@ function customerPopup(c: Customer): string {
         ${c.ticket_id ? `<a href="/alarms/${c.ticket_id}" data-link>Abrir chamado</a>` : ""}
       </p>
     </div>`;
+}
+
+/** Balão do cliente: abre com o que o mapa já tem e completa com a ficha (/customers/{id}). */
+function bindCustomerPopup(marker: L.Layer, c: MapCustomer): L.Layer {
+  const loading = `
+    <div class="lumio-popup">
+      <p class="lumio-popup-title">${esc(c.name)}</p>
+      <p class="lumio-popup-state" style="color:${STATE_COLOR[c.state]}">● ${STATE_LABEL[c.state]}</p>
+      <p class="lumio-popup-muted">carregando…</p>
+    </div>`;
+  let full: string | null = null;
+  marker.bindPopup(loading);
+  marker.on("popupopen", (e: L.PopupEvent) => {
+    if (full) return void e.popup.setContent(full);
+    api<Customer>(`/customers/${c.id}`)
+      .then((x) => {
+        full = customerPopup(x);
+        e.popup.setContent(full);
+      })
+      .catch(() => e.popup.setContent(loading.replace("carregando…", "não foi possível carregar a ficha")));
+  });
+  return marker;
 }
 
 function ctoPopup(t: Cto): string {
@@ -230,9 +252,9 @@ export function NetworkMap({
     }
     // longe e com muitos clientes: junta os sem problema em grupos (clique aproxima)
     const z = m.getZoom();
-    const solo = new Set<Customer>(shown);
+    const solo = new Set<MapCustomer>(shown);
     if (shown.length >= CLUSTER_MIN && z < CLUSTER_MAX_ZOOM) {
-      const cells = new Map<string, Customer[]>();
+      const cells = new Map<string, MapCustomer[]>();
       for (const c of shown) {
         if (!CLUSTERED.has(c.state)) continue;
         const p = m.project([c.lat!, c.lon!], z);
@@ -255,22 +277,24 @@ export function NetworkMap({
     for (const state of order) {
       for (const c of shown.filter((x) => x.state === state && solo.has(x))) {
         if (state === "offline") {
-          L.marker([c.lat!, c.lon!], {
-            icon: L.divIcon({ className: "", iconSize: [0, 0], html: '<span class="lumio-pulse"></span>' }),
-            keyboard: false,
-          })
-            .bindPopup(customerPopup(c))
-            .addTo(g);
+          bindCustomerPopup(
+            L.marker([c.lat!, c.lon!], {
+              icon: L.divIcon({ className: "", iconSize: [0, 0], html: '<span class="lumio-pulse"></span>' }),
+              keyboard: false,
+            }),
+            c,
+          ).addTo(g);
         } else {
-          L.circleMarker([c.lat!, c.lon!], {
-            radius: state === "online" ? 4.5 : 6,
-            color: "#ffffff",
-            weight: 1.5,
-            fillColor: STATE_COLOR[state],
-            fillOpacity: 0.95,
-          })
-            .bindPopup(customerPopup(c))
-            .addTo(g);
+          bindCustomerPopup(
+            L.circleMarker([c.lat!, c.lon!], {
+              radius: state === "online" ? 4.5 : 6,
+              color: "#ffffff",
+              weight: 1.5,
+              fillColor: STATE_COLOR[state],
+              fillOpacity: 0.95,
+            }),
+            c,
+          ).addTo(g);
         }
       }
     }

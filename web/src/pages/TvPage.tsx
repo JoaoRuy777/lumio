@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { Link } from "react-router";
-import { api, query, type Alarm, type AttendanceReport, type CustomerState, type MapData, type Me, type Overview, type Page } from "../api";
+import { api, fetchMap, query, type Alarm, type AttendanceReport, type CustomerState, type Me, type Overview, type Page } from "../api";
 import { Logo } from "../components/Logo";
 import { NetworkMap } from "../components/NetworkMap";
 import { SeverityIcon } from "../components/ui";
@@ -67,7 +67,7 @@ function Tv({ me }: { me: Me }) {
     queryFn: () => api<Page<Alarm>>(`/alarms${query({ status: "open", limit: 10 })}`),
     refetchInterval: 30_000,
   });
-  const map = useQuery({ queryKey: ["map"], queryFn: () => api<MapData>("/map"), refetchInterval: 30_000 });
+  const map = useQuery({ queryKey: ["map"], queryFn: fetchMap, refetchInterval: 30_000 });
   const attendance = useQuery({
     queryKey: ["alarms", "tv-attendance", today],
     queryFn: () => api<AttendanceReport>(`/reports/attendance${query({ from: today, to: new Date().toISOString() })}`),

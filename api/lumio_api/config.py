@@ -24,6 +24,7 @@ class Settings:
     token_ttl_minutes: int = 12 * 60
     snmp_timeout: float = 2.0
     snmp_retries: int = 1
+    map_cache_s: float = 15.0         # /map pronto por provedor (várias telas abertas não refazem o trabalho)
     gemini_api_key: str | None = None  # assistente de IA; sem ela, o assistente fica desligado
     # modelos em ordem de preferência: se um estiver sobrecarregado, tenta o próximo
     ai_models: tuple[str, ...] = ("gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-flash-latest")
@@ -43,6 +44,7 @@ class Settings:
             redis_url=os.environ.get("REDIS_URL") or None,
             token_ttl_minutes=int(os.environ.get("LUMIO_TOKEN_TTL_MINUTES", 12 * 60)),
             gemini_api_key=os.environ.get("GEMINI_API_KEY") or None,
+            map_cache_s=float(os.environ.get("LUMIO_MAP_CACHE_S", 15)),
             **({"ai_models": tuple(m.strip() for m in os.environ["LUMIO_AI_MODELS"].split(",") if m.strip())}
                if os.environ.get("LUMIO_AI_MODELS") else {}),
         )

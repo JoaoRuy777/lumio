@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { Customer, HeatData, MapData } from "../api";
+import { encodeMap, type Customer, type HeatData, type MapData } from "../api";
 import type { HeatOverlay } from "../components/NetworkMap";
 import { mockApi, renderWithQuery } from "./helpers";
 
@@ -35,7 +35,7 @@ const heat = (layer: HeatData["layer"], days = 7): HeatData =>
 describe("mapa de calor", () => {
   it("troca de camada e de período e lista os pontos críticos", async () => {
     const calls = mockApi({
-      "GET /map": () => ({ json: map }),
+      "GET /map": () => ({ json: encodeMap(map) }),
       "GET /map/heat": (_b, url) => ({ json: heat(url.searchParams.get("layer") as HeatData["layer"], Number(url.searchParams.get("days"))) }),
     });
     const { MapPage } = await import("../pages/MapPage");

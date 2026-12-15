@@ -605,11 +605,61 @@ export interface MapOlt {
   open_alarms: number;
 }
 
+/** Cliente no mapa: só o que desenha o ponto e filtra; a ficha completa vem de /customers/{id}. */
+export type MapCustomer = Pick<
+  Customer,
+  "id" | "name" | "phone" | "lat" | "lon" | "state" | "olt_id" | "olt_name" | "pon" | "district" | "ticket_id" | "cto_id" | "cto_name"
+>;
+
 export interface MapData {
   olts: MapOlt[];
-  customers: Customer[];
+  customers: MapCustomer[];
   ctos?: Cto[];
 }
+
+const MAP_PLAIN = ["id", "name", "phone", "lat", "lon"] as const;
+const MAP_CODED = ["state", "olt_id", "olt_name", "pon", "district", "ticket_id", "cto_id", "cto_name"] as const;
+type Coded = { v: unknown[]; i: number[] };
+
+/** Como o /map chega: clientes em colunas; as de poucos valores, como {v: valores, i: índices}. */
+export interface MapWire {
+  olts: MapOlt[];
+  ctos?: Cto[];
+  customers: Record<(typeof MAP_PLAIN)[number], unknown[]> & Record<(typeof MAP_CODED)[number], Coded>;
+}
+
+/** Remonta um objeto por cliente a partir das colunas do /map. */
+export function decodeMap(wire: MapWire): MapData {
+  const cols = wire.customers;
+  const n = cols.id.length;
+  const customers: MapCustomer[] = new Array(n);
+  for (let k = 0; k < n; k++) {
+    const c: Record<string, unknown> = {};
+    for (const f of MAP_PLAIN) c[f] = cols[f][k];
+    for (const f of MAP_CODED) c[f] = cols[f].v[cols[f].i[k]];
+    customers[k] = c as unknown as MapCustomer;
+  }
+  return { olts: wire.olts, ctos: wire.ctos, customers };
+}
+
+/** O contrário de decodeMap (testes e simulações). */
+export function encodeMap(data: MapData): MapWire {
+  const cs = data.customers as unknown as Record<string, unknown>[];
+  const customers = {} as MapWire["customers"];
+  for (const f of MAP_PLAIN) customers[f] = cs.map((c) => c[f] ?? null);
+  for (const f of MAP_CODED) {
+    const index = new Map<unknown, number>();
+    const i = cs.map((c) => {
+      const v = c[f] ?? null;
+      if (!index.has(v)) index.set(v, index.size);
+      return index.get(v)!;
+    });
+    customers[f] = { v: [...index.keys()], i };
+  }
+  return { olts: data.olts, ctos: data.ctos ?? [], customers };
+}
+
+export const fetchMap = async (): Promise<MapData> => decodeMap(await api<MapWire>("/map"));
 
 // ------------------------------------------------------------------ CTOs e viabilidade
 

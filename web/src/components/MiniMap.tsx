@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { api, type CustomerState, type MapData } from "../api";
+import { fetchMap, type CustomerState } from "../api";
 import { NetworkMap } from "./NetworkMap";
 import { STATE_COLOR } from "../mapStates";
 
@@ -9,7 +9,7 @@ const ALL: Set<CustomerState> = new Set(["online", "trend", "low", "offline", "u
 /** Mapa compacto da visão geral (carregado à parte: traz o Leaflet). */
 export function MiniMap() {
   const navigate = useNavigate();
-  const { data, error } = useQuery({ queryKey: ["map"], queryFn: () => api<MapData>("/map"), refetchInterval: 30_000 });
+  const { data, error } = useQuery({ queryKey: ["map"], queryFn: fetchMap, refetchInterval: 30_000 });
   if (error) return <p className="p-4 text-sm text-slate-500">Mapa indisponível agora.</p>;
   if (!data) return <div className="h-full min-h-72 animate-pulse bg-slate-100" aria-hidden />;
   if (!data.customers.length) {
