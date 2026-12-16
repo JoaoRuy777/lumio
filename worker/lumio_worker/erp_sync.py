@@ -14,8 +14,11 @@ ou na hora, se alguém clicou "Sincronizar agora") e, para cada um:
    enviar WhatsApp" completados por CSV ficam), segue o cliente quando a ONU do contrato
    é trocada e remove os clientes do ERP que sumiram da lista;
 4. liga o cliente à CTO cujo nome é o splitter_name da conexão (a CTO precisa estar
-   cadastrada na Lumio). O ERP não informa a porta: muda de CTO, a porta fica em branco.
-   Sem splitter_name ou sem a CTO na Lumio, a CTO que o cliente já tinha fica.
+   cadastrada na Lumio) e à porta splitter_port. Porta vale o que o ERP diz: quem a ocupava
+   na Lumio (por CSV, ou cliente que trocou de porta) fica sem porta. Duas conexões do ERP
+   na mesma CTO e porta: o ERP não muda a porta de nenhuma delas. Sem porta no ERP, a porta que o cliente
+   tinha fica, a não ser que ele tenha mudado de CTO. Sem splitter_name ou sem a CTO na
+   Lumio, a CTO e a porta que o cliente já tinha ficam.
 
 Só lê: nunca escreve no ERP. Senha e token não vão para logs nem para a mensagem de erro.
 """
@@ -91,6 +94,15 @@ def _text(value, limit: int = 200) -> str | None:
     return s[:limit] or None
 
 
+def parse_port(raw) -> int | None:
+    """splitter_port do ERP: 7 ou '7' -> 7; vazio, zero ou fora de 1..128 -> None."""
+    try:
+        v = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    return v if 1 <= v <= 128 else None
+
+
 def _address(c: dict) -> str | None:
     street = _text(c.get("street"))
     if not street:
@@ -145,13 +157,39 @@ def build_customers(conexoes: list[dict]) -> Batch:
             "city": _text(c.get("city")),
             "lat": lat, "lon": lon,
             "cto": _text(c.get("splitter_name"), 60),
+            "cto_port": parse_port(c.get("splitter_port")),
         }
     b.no_coords = sum(1 for x in b.customers.values() if x["lat"] is None)
     b.with_cto = sum(1 for x in b.customers.values() if x["cto"])
     return b
 
 
-COLUMNS = ("serial", "code", "name", "address", "district", "city", "lat", "lon", "cto")
+COLUMNS = ("serial", "code", "name", "address", "district", "city", "lat", "lon", "cto", "cto_port")
+
+# Porta só conta com a CTO cadastrada; mesma CTO e porta em duas conexões: o ERP não muda a porta delas.
+STAGE_PORT_SQL = """
+WITH resolved AS (
+    SELECT s.serial, t.id AS cto_id, s.cto_port FROM erp_stage s
+    LEFT JOIN ctos t ON t.tenant_id = $1 AND t.name = s.cto
+), dup AS (
+    SELECT cto_id, cto_port FROM resolved WHERE cto_id IS NOT NULL AND cto_port IS NOT NULL
+    GROUP BY 1, 2 HAVING count(*) > 1
+)
+UPDATE erp_stage s SET cto_id = r.cto_id,
+    cto_port = CASE WHEN r.cto_id IS NULL OR EXISTS (
+                        SELECT 1 FROM dup d WHERE d.cto_id = r.cto_id AND d.cto_port = r.cto_port)
+                    THEN NULL ELSE r.cto_port END
+FROM resolved r WHERE r.serial = s.serial
+"""
+
+# Libera as portas que o ERP dá a outro cliente antes do upsert (o índice único de CTO e
+# porta é checado linha a linha: dois clientes que trocam de porta colidiriam).
+FREE_PORTS_SQL = """
+UPDATE customers c SET cto_port = NULL, updated_at = now()
+FROM erp_stage s
+WHERE c.tenant_id = $1 AND s.cto_port IS NOT NULL
+  AND c.cto_id = s.cto_id AND c.cto_port = s.cto_port AND c.onu_serial <> s.serial
+"""
 
 # Contrato cuja ONU foi trocada: o serial antigo sumiu e o novo ainda não existe. Com um
 # só de cada lado no contrato, o cliente segue para o serial novo (mantém telefone, CTO...).
@@ -176,9 +214,10 @@ FROM pairs p WHERE c.id = p.id
 UPSERT_SQL = """
 WITH up AS (
     INSERT INTO customers (tenant_id, onu_serial, code, name, address, district, city, lat, lon, cto_id,
-                           source, erp_seen_at)
-    SELECT $1, s.serial, s.code, s.name, s.address, s.district, s.city, s.lat, s.lon, t.id, 'erp', $2
-    FROM erp_stage s LEFT JOIN ctos t ON t.tenant_id = $1 AND t.name = s.cto
+                           cto_port, source, erp_seen_at)
+    SELECT $1, s.serial, s.code, s.name, s.address, s.district, s.city, s.lat, s.lon, s.cto_id, s.cto_port,
+           'erp', $2
+    FROM erp_stage s
     ON CONFLICT (tenant_id, onu_serial) DO UPDATE SET
         code = coalesce(EXCLUDED.code, customers.code),
         name = EXCLUDED.name,
@@ -188,19 +227,23 @@ WITH up AS (
         lat = CASE WHEN EXCLUDED.lat IS NULL THEN customers.lat ELSE EXCLUDED.lat END,
         lon = CASE WHEN EXCLUDED.lat IS NULL THEN customers.lon ELSE EXCLUDED.lon END,
         cto_id = coalesce(EXCLUDED.cto_id, customers.cto_id),
-        cto_port = CASE WHEN EXCLUDED.cto_id IS DISTINCT FROM customers.cto_id AND EXCLUDED.cto_id IS NOT NULL
+        cto_port = CASE WHEN EXCLUDED.cto_port IS NOT NULL THEN EXCLUDED.cto_port
+                        WHEN EXCLUDED.cto_id IS DISTINCT FROM customers.cto_id AND EXCLUDED.cto_id IS NOT NULL
                         THEN NULL ELSE customers.cto_port END,
         source = 'erp',
         erp_seen_at = EXCLUDED.erp_seen_at,
         updated_at = CASE
             WHEN (customers.code, customers.name, customers.address, customers.district, customers.city,
-                  customers.lat, customers.lon, customers.cto_id, customers.source)
+                  customers.lat, customers.lon, customers.cto_id, customers.cto_port, customers.source)
                  IS DISTINCT FROM
                  (coalesce(EXCLUDED.code, customers.code), EXCLUDED.name,
                   coalesce(EXCLUDED.address, customers.address), coalesce(EXCLUDED.district, customers.district),
                   coalesce(EXCLUDED.city, customers.city), coalesce(EXCLUDED.lat, customers.lat),
                   CASE WHEN EXCLUDED.lat IS NULL THEN customers.lon ELSE EXCLUDED.lon END,
-                  coalesce(EXCLUDED.cto_id, customers.cto_id), 'erp')
+                  coalesce(EXCLUDED.cto_id, customers.cto_id),
+                  CASE WHEN EXCLUDED.cto_port IS NOT NULL THEN EXCLUDED.cto_port
+                       WHEN EXCLUDED.cto_id IS DISTINCT FROM customers.cto_id AND EXCLUDED.cto_id IS NOT NULL
+                       THEN NULL ELSE customers.cto_port END, 'erp')
             THEN now() ELSE customers.updated_at END
     RETURNING (xmax = 0) AS created
 )
@@ -220,18 +263,21 @@ async def apply(pool: asyncpg.Pool, tenant_id, batch: Batch, now: datetime | Non
                 "sincronização; por segurança nada foi alterado")
         await conn.execute(
             "CREATE TEMP TABLE erp_stage (serial text PRIMARY KEY, code text, name text, address text, "
-            "district text, city text, lat double precision, lon double precision, cto text) ON COMMIT DROP")
+            "district text, city text, lat double precision, lon double precision, cto text, cto_port integer, "
+            "cto_id uuid) ON COMMIT DROP")
         await conn.copy_records_to_table(
             "erp_stage", columns=COLUMNS,
             records=[tuple(c[k] for k in COLUMNS) for c in batch.customers.values()])
+        await conn.execute(STAGE_PORT_SQL, tenant_id)
         moved = int((await conn.execute(MOVE_SQL, tenant_id)).split()[-1])
+        ports_freed = int((await conn.execute(FREE_PORTS_SQL, tenant_id)).split()[-1])
         counts = await conn.fetchrow(UPSERT_SQL, tenant_id, now)
         removed = int((await conn.execute(
             "DELETE FROM customers WHERE tenant_id = $1 AND source = 'erp' AND erp_seen_at IS DISTINCT FROM $2",
             tenant_id, now)).split()[-1])
-        cto_linked, cto_missing = await conn.fetchrow(
-            "SELECT count(*) FILTER (WHERE t.id IS NOT NULL), count(*) FILTER (WHERE s.cto IS NOT NULL AND t.id IS NULL) "
-            "FROM erp_stage s LEFT JOIN ctos t ON t.tenant_id = $1 AND t.name = s.cto", tenant_id)
+        cto_linked, cto_missing, port_linked = await conn.fetchrow(
+            "SELECT count(*) FILTER (WHERE cto_id IS NOT NULL), count(*) FILTER (WHERE cto IS NOT NULL AND cto_id IS NULL), "
+            "count(*) FILTER (WHERE cto_port IS NOT NULL) FROM erp_stage")
         unmatched = await conn.fetchval(
             "SELECT count(*) FROM customers c WHERE c.tenant_id = $1 AND c.source = 'erp' "
             "AND NOT EXISTS (SELECT 1 FROM onus n WHERE n.tenant_id = c.tenant_id AND n.serial = c.onu_serial)",
@@ -242,6 +288,7 @@ async def apply(pool: asyncpg.Pool, tenant_id, batch: Batch, now: datetime | Non
         "cancelled": batch.cancelled, "no_serial": batch.no_serial, "duplicates": batch.duplicates,
         "no_coords": batch.no_coords, "unmatched": unmatched,
         "cto_linked": cto_linked, "cto_missing": cto_missing,
+        "port_linked": port_linked, "ports_freed": ports_freed,
     }
 
 

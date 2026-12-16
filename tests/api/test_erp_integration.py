@@ -2,6 +2,8 @@
 da Way), o notificador lê a lista (ERP falso, httpx.MockTransport) e mantém os clientes em dia,
 sem apagar o que foi completado por CSV. Também a importação CSV parcial."""
 
+import json
+
 import httpx
 import pytest
 
@@ -256,3 +258,59 @@ async def test_liga_cliente_a_cto_pelo_splitter_name(client, net, pool, erp, syn
     await syncer.run_once()
     [ana] = (await get(client, net, "/customers", q="ana"))["items"]
     assert ana["cto_name"] == "C002"
+
+
+def test_porta_do_erp():
+    from lumio_worker.erp_sync import parse_port
+    assert [parse_port(v) for v in (7, "7", " 16 ", None, "", 0, "x", 129, -1)] == [7, 7, 16, None, None, None, None, None, None]
+    b = build_customers([conexao("HWTC00000001", "Ana", 1, splitter_port=4)])
+    assert b.customers["HWTC00000001"]["cto_port"] == 4
+
+
+@needs_db
+async def test_grava_a_porta_da_cto_que_vem_do_erp(client, net, pool, erp, syncer):
+    h = net["headers"]
+    csv = "nome;latitude;longitude;portas\nC001;-22.21;-49.94;8\nC002;-22.22;-49.95;8\n"
+    assert (await client.post("/api/ctos/import", headers=h, json={"csv": csv})).status_code == 200
+    await client.put("/api/erp-integration", headers=h, json=CREDS)
+
+    async def sync():
+        await pool.execute("UPDATE tenants SET erp_sync_tried_at = now() - interval '61 minutes'")
+        await syncer.run_once()
+        rows = await pool.fetch("SELECT c.name, t.name AS cto, c.cto_port FROM customers c "
+                                "LEFT JOIN ctos t ON t.id = c.cto_id ORDER BY c.name")
+        return {r["name"]: (r["cto"], r["cto_port"]) for r in rows}
+
+    erp.conexoes = [
+        conexao("HWTC00000001", "Ana", 1, splitter_port=1),
+        conexao("HWTC00000002", "Bia", 2, splitter_port=2),
+        conexao("HWTC00000003", "Caio", 3, splitter_name="NAO-EXISTE", splitter_port=5),
+        conexao("HWTC00000004", "Duda", 4, splitter_port=None),
+    ]
+    assert await sync() == {"Ana": ("C001", 1), "Bia": ("C001", 2), "Caio": (None, None), "Duda": ("C001", None)}
+    async def stats():
+        return json.loads(await pool.fetchval("SELECT erp_sync_stats FROM tenants WHERE erp_sync_stats IS NOT NULL"))
+
+    s = await stats()
+    assert (s["port_linked"], s["ports_freed"]) == (2, 0)
+
+    # Ana e Bia trocam de porta no mesmo sincronismo (o índice único não pode estourar)
+    erp.conexoes[0]["splitter_port"], erp.conexoes[1]["splitter_port"] = 2, 1
+    assert (await sync())["Ana"] == ("C001", 2)
+
+    # porta marcada por CSV para quem o ERP não dá porta fica; a que o ERP dá a outro sai
+    await client.post("/api/customers/import", headers=h, json={"csv": "serial;cto;porta\nHWTC00000004;C001;3\n"})
+    assert (await sync())["Duda"] == ("C001", 3)
+    erp.conexoes[2].update(splitter_name="C001", splitter_port=3)
+    got = await sync()
+    assert (got["Caio"], got["Duda"]) == (("C001", 3), ("C001", None))
+    assert (await stats())["ports_freed"] == 1
+
+    # mudou de CTO com porta: vai para a porta nova
+    erp.conexoes[0].update(splitter_name="C002", splitter_port=2)
+    assert (await sync())["Ana"] == ("C002", 2)
+
+    # ERP com a mesma CTO e porta em dois contratos: o ERP não muda a porta de nenhum dos dois
+    erp.conexoes[1].update(splitter_name="C002", splitter_port=2)
+    got = await sync()
+    assert (got["Ana"], got["Bia"]) == (("C002", 2), ("C002", None))
