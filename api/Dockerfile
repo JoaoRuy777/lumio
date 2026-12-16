@@ -9,4 +9,6 @@ COPY collector/lumio_collector ./lumio_collector
 COPY worker/lumio_worker/__init__.py worker/lumio_worker/messages.py ./lumio_worker/
 COPY api/lumio_api ./lumio_api
 EXPOSE 8000
-CMD ["uvicorn", "lumio_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+# Vários processos: uma montagem pesada (mapa, relatório) num deles não segura as outras telas.
+# LUMIO_API_WORKERS no .env muda o número (padrão 4).
+CMD ["sh", "-c", "exec uvicorn lumio_api.main:app --host 0.0.0.0 --port 8000 --proxy-headers --workers ${LUMIO_API_WORKERS:-4}"]

@@ -158,12 +158,30 @@ async def fetch_ctos(db: asyncpg.Connection) -> list[CtoOut]:
     return [to_cto(r) for r in await db.fetch(CTO_SELECT + CTO_GROUP + " ORDER BY lower(t.name)")]
 
 
-@router.get("/ctos", response_model=list[CtoOut], summary="CTOs com ocupação das portas e estado")
+class CtoTotals(BaseModel):
+    ctos: int
+    ports: int
+    used: int
+    full: int                    # sem porta livre
+    down: int                    # todos sem serviço ou com rompimento aberto
+
+
+class CtoPage(BaseModel):
+    items: list[CtoOut]
+    total: int
+    totals: CtoTotals            # de todas as CTOs da busca, não só da página
+
+
+@router.get("/ctos", response_model=list[CtoOut] | CtoPage, summary="CTOs com ocupação das portas e estado",
+            description="Sem limit, todas (lista). Com limit, uma página: {items, total, totals}; a Way tem "
+                        "27 mil CTOs, e a lista inteira passava de 9 MB.")
 async def list_ctos(
     user: User, db: TenantDb,
     q: Annotated[str | None, Query(max_length=100, description="nome ou endereço")] = None,
     olt_id: UUID | None = None,
-) -> list[CtoOut]:
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[CtoOut] | CtoPage:
     where, args = [], []
     if q:
         args.append(f"%{q.strip().lower()}%")
@@ -172,7 +190,19 @@ async def list_ctos(
         args.append(olt_id)
         where.append(f"t.olt_id = ${len(args)}")
     cond = (" WHERE " + " AND ".join(where)) if where else ""
-    return [to_cto(r) for r in await db.fetch(CTO_SELECT + cond + CTO_GROUP + " ORDER BY lower(t.name)", *args)]
+    if limit is None:
+        return [to_cto(r) for r in await db.fetch(CTO_SELECT + cond + CTO_GROUP + " ORDER BY lower(t.name)", *args)]
+    # a página: primeiro os ids (rápido, sem juntar clientes), depois a ocupação só deles
+    n = len(args)
+    ids = [r["id"] for r in await db.fetch(
+        f"SELECT t.id FROM ctos t{cond} ORDER BY lower(t.name), t.id LIMIT ${n + 1} OFFSET ${n + 2}", *args, limit, offset)]
+    rows = await db.fetch(CTO_SELECT + " WHERE t.id = ANY($1::uuid[])" + CTO_GROUP + " ORDER BY lower(t.name), t.id", ids)
+    totals = await db.fetchrow(f"""
+        SELECT count(*) AS ctos, coalesce(sum(ports), 0) AS ports, coalesce(sum(used), 0) AS used,
+               count(*) FILTER (WHERE used >= ports) AS full,
+               count(*) FILTER (WHERE ticket_id IS NOT NULL OR (online = 0 AND offline > 0)) AS down
+        FROM ({CTO_SELECT}{cond}{CTO_GROUP}) x""", *args)
+    return CtoPage(items=[to_cto(r) for r in rows], total=totals["ctos"], totals=CtoTotals(**dict(totals)))
 
 
 @router.get("/ctos/{cto_id}", response_model=CtoDetail, summary="Uma CTO, porta a porta")

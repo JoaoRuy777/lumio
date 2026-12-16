@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -43,11 +43,19 @@ const cto = (over: Partial<Cto> = {}): Cto => ({
 
 describe("CTOs", () => {
   it("lista com ocupação e cada CTO abre a própria página", async () => {
-    mockApi({
-      "GET /ctos": () => ({ json: [cto(), cto({ id: "cto-2", name: "CTO-SUL-004", used: 8, free: 0, state: "down", offline: 8, ticket_id: "a1" })] }),
+    const items = [cto(), cto({ id: "cto-2", name: "CTO-SUL-004", used: 8, free: 0, state: "down", offline: 8, ticket_id: "a1" })];
+    const calls = mockApi({
+      "GET /ctos": () => ({ json: { items, total: 240, totals: { ctos: 240, ports: 1920, used: 1500, full: 30, down: 1 } } }),
     });
     renderWithQuery(<CtosPage me={me} />, { route: "/ctos" });
     expect(await screen.findByText("CTO-SUL-004")).toBeInTheDocument();
+    // em páginas, com os totais de todas
+    expect(calls[0].url.search).toBe("?limit=100&offset=0");
+    expect(screen.getByText("240")).toBeInTheDocument();
+    expect(screen.getByText("420")).toBeInTheDocument(); // portas livres: 1920 - 1500
+    expect(screen.getByText("1–100 de 240")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Próxima" }));
+    await waitFor(() => expect(calls.at(-1)!.url.search).toBe("?limit=100&offset=100"));
     expect(screen.getByText("Sem serviço")).toBeInTheDocument();
     expect(screen.getByText("2 livres")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "CTO-CEN-001" })).toHaveAttribute("href", "/ctos/cto-1");

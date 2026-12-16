@@ -96,6 +96,13 @@ async def test_rompimento_derruba_a_cto_da_pon(client, net):
     assert (ctos["CTO-B1"]["state"], ctos["CTO-B1"]["offline"], ctos["CTO-B1"]["ticket_id"]) == ("down", 8, cut["id"])
     assert ctos["CTO-A1"]["state"] == "ok" and ctos["CTO-A1"]["ticket_id"] is None
 
+    # em páginas (a tela de CTOs): os totais são de todas, não só da página
+    page = await get(client, net, "/ctos", limit=2, offset=1)
+    assert [c["name"] for c in page["items"]] == ["CTO-A2", "CTO-B1"] and page["total"] == 4
+    assert page["items"][1]["state"] == "down"
+    assert page["totals"] == {"ctos": 4, "ports": 8 + 4 + 8 + 8, "used": 16, "full": 1, "down": 1}
+    assert (await get(client, net, "/ctos", limit=50, q="a2"))["total"] == 1
+
 
 async def test_viabilidade(client, net):
     await setup_ctos(client, net)

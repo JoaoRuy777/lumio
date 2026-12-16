@@ -67,11 +67,21 @@ class Assignment:
     olts: dict[str, str | None]      # id da OLT -> chave
 
 
-def _nearest(cities: list[City], lat: float | None, lon: float | None) -> str | None:
-    if lat is None or lon is None or not cities:
-        return None
-    k = math.cos(math.radians(lat))
-    return min(cities, key=lambda c: (c.lat - lat) ** 2 + ((c.lon - lon) * k) ** 2).key
+def _nearest_fn(cities: list[City]):
+    """Cidade mais próxima, lembrando a resposta por quadrado de ~1 km (CTOs vizinhas caem juntas)."""
+    memo: dict[tuple[int, int], str] = {}
+    pts = [(c.lat, c.lon, c.key) for c in cities]
+
+    def nearest(lat: float | None, lon: float | None) -> str | None:
+        if lat is None or lon is None or not pts:
+            return None
+        cell = (round(lat * 100), round(lon * 100))
+        hit = memo.get(cell)
+        if hit is None:
+            k = math.cos(math.radians(lat))
+            hit = memo[cell] = min(pts, key=lambda c: (c[0] - lat) ** 2 + ((c[1] - lon) * k) ** 2)[2]
+        return hit
+    return nearest
 
 
 def assign(customers: list, ctos: list, olts: list) -> Assignment:
@@ -90,7 +100,8 @@ def assign(customers: list, ctos: list, olts: list) -> Assignment:
     cities = [City(k, spelling[k].most_common(1)[0][0],
                    _median([c["lat"] for c in members[k]]), _median([c["lon"] for c in members[k]])) for k in real]
     by_key = {c.key: c for c in cities}
-    keys = [k if k in by_key else _nearest(cities, c["lat"], c["lon"]) for c, k in zip(customers, keys)]
+    _nearest = _nearest_fn(cities)
+    keys = [k if k in by_key else _nearest(c["lat"], c["lon"]) for c, k in zip(customers, keys)]
 
     # contorno de cada cidade para enquadrar o mapa: só quem está a até FIT_KM do centro (endereço
     # geocodificado em São Paulo não estica Quintana) e, desses, de 1% a 99%
@@ -107,15 +118,21 @@ def assign(customers: list, ctos: list, olts: list) -> Assignment:
         lats, lons = [p["lat"] for p in ps], [p["lon"] for p in ps]
         city.bounds = [[_pct(lats, 0.01), _pct(lons, 0.01)], [_pct(lats, 0.99), _pct(lons, 0.99)]]
 
-    cto_votes: dict[str, Counter] = {}
-    olt_votes: dict[str, Counter] = {}
+    # votos: {cto: {cidade: clientes}}; dicionário comum (um Counter por CTO pesava com 27 mil)
+    cto_votes: dict[str, dict[str, int]] = {}
+    olt_votes: dict[str, dict[str, int]] = {}
     for c, k in zip(customers, keys):
-        if c["cto_id"]:
-            cto_votes.setdefault(c["cto_id"], Counter())[k] += 1
-        if c["olt_id"]:
-            olt_votes.setdefault(c["olt_id"], Counter())[k] += 1
-    cto_keys = [cto_votes[t["id"]].most_common(1)[0][0] if t["id"] in cto_votes
-                else _nearest(cities, t["lat"], t["lon"]) for t in ctos]
-    olt_keys = {o["id"]: olt_votes[o["id"]].most_common(1)[0][0] if o["id"] in olt_votes
-                else _nearest(cities, o["lat"], o["lon"]) for o in olts}
+        t = c["cto_id"]
+        if t:
+            v = cto_votes.get(t)
+            if v is None:
+                v = cto_votes[t] = {}
+            v[k] = v.get(k, 0) + 1
+        o = c["olt_id"]
+        if o:
+            v = olt_votes.setdefault(o, {})
+            v[k] = v.get(k, 0) + 1
+    top = lambda v: max(v, key=v.__getitem__)        # no empate, a primeira que apareceu
+    cto_keys = [top(cto_votes[t["id"]]) if t["id"] in cto_votes else _nearest(t["lat"], t["lon"]) for t in ctos]
+    olt_keys = {o["id"]: top(olt_votes[o["id"]]) if o["id"] in olt_votes else _nearest(o["lat"], o["lon"]) for o in olts}
     return Assignment(by_key, keys, cto_keys, olt_keys)

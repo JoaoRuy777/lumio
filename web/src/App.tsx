@@ -12,36 +12,38 @@ import { CriticalAlerts } from "./components/CriticalAlerts";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { CollectionBanner } from "./components/CollectionBanner";
 import { ToastProvider } from "./toast";
-import { AlarmsPage } from "./pages/AlarmsPage";
-import { AccountPage } from "./pages/AccountPage";
-import { AlarmPage } from "./pages/AlarmPage";
 import { AuthPage } from "./pages/AuthPage";
-import { OltPage } from "./pages/OltPage";
-import { PonPage } from "./pages/PonPage";
-import { OltsPage } from "./pages/OltsPage";
 // a tela da ONU traz o Recharts (o maior pedaço do painel): carrega só quando abrir
 const OnuPage = lazy(() => import("./pages/OnuPage").then((m) => ({ default: m.OnuPage })));
-import { OnusPage } from "./pages/OnusPage";
-import { NotificationsPage } from "./pages/NotificationsPage";
 import { OverviewPage } from "./pages/OverviewPage";
-import { ReportsPage } from "./pages/ReportsPage";
-import { CustomersPage } from "./pages/CustomersPage";
-import { CtoPage } from "./pages/CtoPage";
-import { CtosPage } from "./pages/CtosPage";
 // mapa e modo TV trazem o Leaflet: carregam só quando abrir
 const MapPage = lazy(() => import("./pages/MapPage").then((m) => ({ default: m.MapPage })));
 const TvPage = lazy(() => import("./pages/TvPage").then((m) => ({ default: m.TvPage })));
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { StatusPage } from "./pages/StatusPage";
-import { UsersPage } from "./pages/UsersPage";
-import { MaintenancePage } from "./pages/MaintenancePage";
-import { MessagesPage } from "./pages/MessagesPage";
-import { MigrationPage } from "./pages/MigrationPage";
-import { MigrationsPage } from "./pages/MigrationsPage";
-import { ScriptsPage } from "./pages/ScriptsPage";
-import { SignalTrendPage } from "./pages/SignalTrendPage";
-import { AuditPage } from "./pages/AuditPage";
 import { Loading } from "./components/ui";
+
+// cada tela carrega o próprio código quando abre: o primeiro carregamento fica leve
+const AlarmsPage = lazy(() => import("./pages/AlarmsPage").then((m) => ({ default: m.AlarmsPage })));
+const AccountPage = lazy(() => import("./pages/AccountPage").then((m) => ({ default: m.AccountPage })));
+const AlarmPage = lazy(() => import("./pages/AlarmPage").then((m) => ({ default: m.AlarmPage })));
+const OltPage = lazy(() => import("./pages/OltPage").then((m) => ({ default: m.OltPage })));
+const PonPage = lazy(() => import("./pages/PonPage").then((m) => ({ default: m.PonPage })));
+const OltsPage = lazy(() => import("./pages/OltsPage").then((m) => ({ default: m.OltsPage })));
+const OnusPage = lazy(() => import("./pages/OnusPage").then((m) => ({ default: m.OnusPage })));
+const NotificationsPage = lazy(() => import("./pages/NotificationsPage").then((m) => ({ default: m.NotificationsPage })));
+const ReportsPage = lazy(() => import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage })));
+const CustomersPage = lazy(() => import("./pages/CustomersPage").then((m) => ({ default: m.CustomersPage })));
+const CtoPage = lazy(() => import("./pages/CtoPage").then((m) => ({ default: m.CtoPage })));
+const CtosPage = lazy(() => import("./pages/CtosPage").then((m) => ({ default: m.CtosPage })));
+const UsersPage = lazy(() => import("./pages/UsersPage").then((m) => ({ default: m.UsersPage })));
+const MaintenancePage = lazy(() => import("./pages/MaintenancePage").then((m) => ({ default: m.MaintenancePage })));
+const MessagesPage = lazy(() => import("./pages/MessagesPage").then((m) => ({ default: m.MessagesPage })));
+const MigrationPage = lazy(() => import("./pages/MigrationPage").then((m) => ({ default: m.MigrationPage })));
+const MigrationsPage = lazy(() => import("./pages/MigrationsPage").then((m) => ({ default: m.MigrationsPage })));
+const ScriptsPage = lazy(() => import("./pages/ScriptsPage").then((m) => ({ default: m.ScriptsPage })));
+const SignalTrendPage = lazy(() => import("./pages/SignalTrendPage").then((m) => ({ default: m.SignalTrendPage })));
+const AuditPage = lazy(() => import("./pages/AuditPage").then((m) => ({ default: m.AuditPage })));
 
 export function App() {
   const [loggedIn, setLoggedIn] = useState(() => session.get() !== null);
@@ -299,7 +301,10 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             <CollectionBanner />
           </header>
           <main className="mx-auto max-w-[1400px] px-4 py-6 lg:px-8 lg:py-8">
-            <Outlet />
+            {/* as telas carregam sob demanda: o menu e o topo ficam enquanto o código chega */}
+            <Suspense fallback={<Loading rows={6} />}>
+              <Outlet />
+            </Suspense>
           </main>
         </div>
       </ToastProvider>

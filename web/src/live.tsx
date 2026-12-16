@@ -48,8 +48,23 @@ export function parseSse(buffer: string): { events: { event: string; data: strin
   return { events, rest };
 }
 
-// Consultas que cada tipo de aviso pode ter mudado
-const AFFECTED = [["overview"], ["alarms"], ["olts"], ["onus"], ["pons"], ["onu"], ["map"], ["customers"], ["at-risk"]];
+// Consultas que cada tipo de aviso pode ter mudado. Do mapa, só o resumo das cidades e o mapa
+// inteiro do provedor pequeno (exact): o de uma cidade grande tem MBs e já atualiza a cada 20 s.
+const AFFECTED: { queryKey: string[]; exact?: boolean }[] = [
+  { queryKey: ["overview"] },
+  { queryKey: ["alarms"] },
+  { queryKey: ["olts"] },
+  { queryKey: ["onus"] },
+  { queryKey: ["pons"] },
+  { queryKey: ["onu"] },
+  { queryKey: ["map"], exact: true },
+  { queryKey: ["map", "cities"], exact: true },
+  { queryKey: ["customers"] },
+  { queryKey: ["at-risk"] },
+];
+// Um rompimento manda dezenas de avisos em segundos: recarrega no primeiro e, se vierem
+// mais, uma vez só ao fim da janela (antes, cada aviso recarregava todas as telas)
+const REFRESH_WINDOW_MS = 2_000;
 
 export function LiveProvider({ children, retryMs = 1000 }: { children: ReactNode; retryMs?: number }) {
   const qc = useQueryClient();
@@ -59,11 +74,27 @@ export function LiveProvider({ children, retryMs = 1000 }: { children: ReactNode
   useEffect(() => {
     const abort = new AbortController();
     let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let pending = false;
+    const refresh = () => {
+      if (timer) {
+        pending = true;
+        return;
+      }
+      for (const f of AFFECTED) qc.invalidateQueries(f);
+      timer = setTimeout(() => {
+        timer = null;
+        if (pending) {
+          pending = false;
+          refresh();
+        }
+      }, REFRESH_WINDOW_MS);
+    };
 
     function handle(ev: LiveEvent) {
       if (ev.type === "alarm.opened") setFresh((s) => new Set(s).add(ev.alarm_id));
       window.dispatchEvent(new CustomEvent(ALARM_EVENT, { detail: ev }));
-      for (const key of AFFECTED) qc.invalidateQueries({ queryKey: key });
+      refresh();
     }
 
     async function connectOnce(): Promise<"retry" | "stop"> {
@@ -90,8 +121,8 @@ export function LiveProvider({ children, retryMs = 1000 }: { children: ReactNode
           if (event === "ready") {
             attempt = 0;
             setStatus("live");
-            // pode ter perdido avisos enquanto estava desconectado
-            for (const key of AFFECTED) qc.invalidateQueries({ queryKey: key });
+            // pode ter perdido avisos enquanto estava desconectado (fora da janela: o primeiro aviso recarrega na hora)
+            for (const f of AFFECTED) qc.invalidateQueries(f);
           } else {
             try {
               handle(JSON.parse(data) as LiveEvent);
@@ -119,7 +150,10 @@ export function LiveProvider({ children, retryMs = 1000 }: { children: ReactNode
         setStatus("connecting");
       }
     })();
-    return () => abort.abort();
+    return () => {
+      abort.abort();
+      if (timer) clearTimeout(timer);
+    };
   }, [qc, retryMs]);
 
   return <LiveContext.Provider value={{ status, fresh }}>{children}</LiveContext.Provider>;

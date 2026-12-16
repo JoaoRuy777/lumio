@@ -720,6 +720,13 @@ export interface MapCities {
 
 export type CtoState = "ok" | "partial" | "down" | "empty";
 
+/** Uma página da lista de CTOs; os totais são de todas as CTOs da busca. */
+export interface CtoPage {
+  items: Cto[];
+  total: number;
+  totals: { ctos: number; ports: number; used: number; full: number; down: number };
+}
+
 export interface Cto {
   id: string;
   name: string;

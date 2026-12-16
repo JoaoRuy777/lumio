@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
+import logging
 import re
 import time
 import unicodedata
@@ -19,10 +21,12 @@ from pydantic import BaseModel, Field
 
 from .. import mapcity, trend
 from ..audit import audit
+from ..db import tenant_tx
 from ..deps import Admin, TenantDb, User, settings
 from .ctos import CTO_GROUP, CTO_SELECT, cto_state
 
 router = APIRouter(tags=["clientes e mapa"])
+log = logging.getLogger(__name__)
 
 State = Literal["online", "offline", "low", "trend", "unknown"]
 
@@ -392,6 +396,14 @@ class MapBase:
 
 async def _build_base(db) -> MapBase:
     rows = await db.fetch(MAP_SQL)
+    # OLT sem coordenada vai para o centro dos clientes dela (uma passada só pelos clientes)
+    sums: dict[str, list[float]] = {}
+    for r in rows:
+        if r["olt_id"]:
+            acc = sums.setdefault(r["olt_id"], [0.0, 0.0, 0])
+            acc[0] += r["lat"]
+            acc[1] += r["lon"]
+            acc[2] += 1
     olts = []
     for o in await db.fetch(
             "SELECT o.id, o.name, o.lat, o.lon, o.reachable, "
@@ -400,17 +412,15 @@ async def _build_base(db) -> MapBase:
             "(SELECT count(*) FROM alarms a WHERE a.olt_id = o.id AND a.status <> 'cleared' AND a.parent_id IS NULL) "
             "AS open_alarms FROM olts o ORDER BY o.name"):
         lat, lon, located = o["lat"], o["lon"], o["lat"] is not None and o["lon"] is not None
-        if not located:      # sem coordenada: centro dos clientes dela
-            oid = str(o["id"])
-            mine = [r for r in rows if r["olt_id"] == oid]
-            if mine:
-                lat = sum(r["lat"] for r in mine) / len(mine)
-                lon = sum(r["lon"] for r in mine) / len(mine)
+        acc = sums.get(str(o["id"]))
+        if not located and acc:      # sem coordenada: centro dos clientes dela
+            lat, lon = acc[0] / acc[2], acc[1] / acc[2]
         olts.append(MapOlt(id=o["id"], name=o["name"], lat=lat, lon=lon, located=located, reachable=o["reachable"],
                            onus_total=o["onus_total"], onus_online=o["onus_online"],
                            open_alarms=o["open_alarms"]).model_dump(mode="json"))
     ctos = await map_cto_rows(db)
-    return MapBase(rows, ctos, olts, mapcity.assign(rows, ctos, olts))
+    # Python puro e pesado (meio segundo com 77 mil clientes): fora do laço, a API segue respondendo
+    return MapBase(rows, ctos, olts, await asyncio.to_thread(mapcity.assign, rows, ctos, olts))
 
 
 def _dump(obj) -> bytes:
@@ -457,23 +467,48 @@ def _cities_body(base: MapBase) -> bytes:
     return _dump({"cities": cities, "customers": len(base.customers)})
 
 
+# Vencido o cache, quem pede recebe o mapa que já está pronto e ele é refeito em segundo plano
+# (uma montagem por provedor de cada vez). Só espera quem não tem nada ou tem algo velho demais.
+MAP_STALE_MAX_S = 900          # 15 min: quem chega depois de um tempo parado também não espera
+_refreshing: dict = {}
+
+
+async def _rebuild(app, tenant, ttl: float) -> None:
+    try:
+        async with tenant_tx(app.state.pool, tenant) as db:
+            base = await _build_base(db)
+        app.state.map_cache[tenant] = (time.monotonic() + ttl, base)
+    except Exception:       # o próximo pedido tenta de novo; quem pediu já recebeu o mapa anterior
+        log.exception("falha ao refazer o mapa do provedor %s", tenant)
+    finally:
+        _refreshing.pop((id(app), tenant), None)
+
+
 async def _map_base(db, request: Request, tenant) -> MapBase:
     """O mapa montado, guardado por provedor (LUMIO_MAP_CACHE_S): várias telas e cidades não refazem o trabalho."""
     ttl = settings(request).map_cache_s
-    cache: dict = request.app.state.__dict__.setdefault("map_cache", {})
+    app = request.app
+    cache: dict = app.state.__dict__.setdefault("map_cache", {})
     hit = cache.get(tenant)
     now = time.monotonic()
-    if ttl > 0 and hit and hit[0] > now:
-        return hit[1]
+    if ttl > 0 and hit:
+        if hit[0] > now:
+            return hit[1]
+        if now - hit[0] < MAP_STALE_MAX_S:
+            key = (id(app), tenant)
+            if key not in _refreshing:
+                _refreshing[key] = asyncio.create_task(_rebuild(app, tenant, ttl))
+            return hit[1]
     base = await _build_base(db)
     if ttl > 0:
-        cache[tenant] = (now + ttl, base)
+        cache[tenant] = (time.monotonic() + ttl, base)
     return base
 
 
-def _cached(base: MapBase, name: str, make) -> Response:
+async def _cached(base: MapBase, name: str, make) -> Response:
     if name not in base.out:
-        base.out[name] = make()
+        # serializar a cidade grande leva centenas de ms: numa thread, sem travar as outras telas
+        base.out[name] = await asyncio.to_thread(make)
     return Response(base.out[name], media_type="application/json")
 
 
@@ -488,9 +523,9 @@ async def network_map(user: User, db: TenantDb, request: Request,
                       city: Annotated[str | None, Query(max_length=100)] = None) -> Response:
     base = await _map_base(db, request, user.tenant_id)
     if city is None:
-        return _cached(base, "", lambda: _map_body(base, None))
+        return await _cached(base, "", lambda: _map_body(base, None))
     key = mapcity.city_key(city) or "-"
-    return _cached(base, "city:" + key, lambda: _map_body(base, key))
+    return await _cached(base, "city:" + key, lambda: _map_body(base, key))
 
 
 @router.get("/map/cities", summary="Cidades da rede, com clientes, quedas e CTOs de cada uma",
@@ -498,7 +533,7 @@ async def network_map(user: User, db: TenantDb, request: Request,
                         "lista vem vazia e o painel abre o mapa inteiro. bounds: [[sul, oeste], [norte, leste]].")
 async def map_cities(user: User, db: TenantDb, request: Request) -> Response:
     base = await _map_base(db, request, user.tenant_id)
-    return _cached(base, "cities", lambda: _cities_body(base))
+    return await _cached(base, "cities", lambda: _cities_body(base))
 
 
 @router.get("/map/locate", summary="Em que cidade do mapa fica uma CTO ou um chamado")

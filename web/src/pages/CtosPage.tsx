@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ChangeEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
-import { api, ApiError, query, type Cto, type CtoImportResult, type CtoPort, type Me } from "../api";
-import { Button, Card, EmptyState, inputClass, Loading, td, th } from "../components/ui";
+import { api, ApiError, query, type Cto, type CtoImportResult, type CtoPage, type CtoPort, type Me } from "../api";
+import { Button, Card, EmptyState, inputClass, Loading, Pager, td, th } from "../components/ui";
 import { CTO_COLOR, CTO_LABEL, STATE_COLOR, STATE_LABEL } from "../mapStates";
+
+const LIMIT = 100;
 
 const TEMPLATE =
   "nome;olt;pon;splitter;portas;latitude;longitude;endereco;observacoes\n" +
@@ -152,10 +154,13 @@ export function CtosPage({ me }: { me: Me }) {
   const q = params.get("q") ?? "";
   const legacy = params.get("cto"); // links antigos (/ctos?cto=...) abrem a página da CTO
   const [text, setText] = useState(q);
+  const offset = Number(params.get("offset") ?? 0);
+  // em páginas: a Way tem 27 mil CTOs, e a lista inteira (9 MB, uma linha por CTO) travava a tela
   const { data, isPending } = useQuery({
-    queryKey: ["ctos", "list", q],
-    queryFn: () => api<Cto[]>(`/ctos${query({ q: q || null })}`),
+    queryKey: ["ctos", "list", q, offset],
+    queryFn: () => api<CtoPage>(`/ctos${query({ q: q || null, limit: LIMIT, offset })}`),
     refetchInterval: 30_000,
+    placeholderData: (prev) => prev,
   });
 
   function update(changes: Record<string, string | null>) {
@@ -164,14 +169,14 @@ export function CtosPage({ me }: { me: Me }) {
       if (v === null || v === "") next.delete(k);
       else next.set(k, v);
     }
+    if (!("offset" in changes)) next.delete("offset"); // nova busca: volta à primeira página
     setParams(next);
   }
 
-  const items = data ?? [];
+  const items = data?.items ?? [];
   if (legacy) return <Navigate to={`/ctos/${legacy}`} replace />;
-  const total = items.reduce((a, t) => ({ ports: a.ports + t.ports, used: a.used + t.used }), { ports: 0, used: 0 });
-  const full = items.filter((t) => t.free === 0).length;
-  const down = items.filter((t) => t.state === "down").length;
+  const totals = data?.totals ?? { ctos: 0, ports: 0, used: 0, full: 0, down: 0 };
+  const { full, down } = totals;
 
   return (
     <div className="space-y-6">
@@ -192,12 +197,13 @@ export function CtosPage({ me }: { me: Me }) {
         <dl className="grid gap-4 rounded-xl border border-slate-200 bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <dt className="text-sm text-slate-500">CTOs</dt>
-            <dd className="mt-1 text-lg font-semibold tabular-nums">{items.length}</dd>
+            <dd className="mt-1 text-lg font-semibold tabular-nums">{totals.ctos.toLocaleString("pt-BR")}</dd>
           </div>
           <div>
             <dt className="text-sm text-slate-500">Portas livres</dt>
             <dd className="mt-1 text-lg font-semibold text-emerald-700 tabular-nums">
-              {total.ports - total.used} <span className="text-sm font-normal text-slate-500">de {total.ports}</span>
+              {Math.max(totals.ports - totals.used, 0).toLocaleString("pt-BR")}{" "}
+              <span className="text-sm font-normal text-slate-500">de {totals.ports.toLocaleString("pt-BR")}</span>
             </dd>
           </div>
           <div>
@@ -290,6 +296,7 @@ export function CtosPage({ me }: { me: Me }) {
                 ))}
               </tbody>
             </table>
+            <Pager total={data?.total ?? 0} limit={LIMIT} offset={offset} onChange={(o) => update({ offset: String(o) })} />
           </div>
         )}
       </Card>

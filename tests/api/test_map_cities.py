@@ -66,3 +66,24 @@ async def test_mapa_por_cidade(client, net, monkeypatch):
     cto = m["ctos"]["id"][0]
     assert (await get(client, net, "/map/locate", cto=cto)) == {"city": "Garça"}
     assert (await get(client, net, "/map/locate")) == {"city": None}
+
+
+@needs_db
+async def test_mapa_vencido_sai_na_hora_e_e_refeito_em_segundo_plano(app, client, net):
+    import asyncio
+    import dataclasses
+
+    from lumio_api.routers import customers
+
+    app.state.settings = dataclasses.replace(app.state.settings, map_cache_s=0.2)
+    count = lambda m: len(m["customers"]["id"])
+    assert count(await get(client, net, "/map")) == 0
+    await client.post("/api/customers/import", headers=net["headers"],
+                      json={"csv": "serial;nome;latitude;longitude\nHWTCNOVO0001;Novo;-22.2;-49.9\n"})
+    await asyncio.sleep(0.3)                                    # venceu
+    assert count(await get(client, net, "/map")) == 0           # quem pede não espera: recebe o anterior
+    for _ in range(50):                                         # enquanto isso, um novo é montado
+        if not customers._refreshing:
+            break
+        await asyncio.sleep(0.05)
+    assert count(await get(client, net, "/map")) == 1

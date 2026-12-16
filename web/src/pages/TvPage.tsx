@@ -1,15 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { Link } from "react-router";
-import { api, fetchMap, query, type Alarm, type AttendanceReport, type CustomerState, type Me, type Overview, type Page } from "../api";
+import { api, query, type Alarm, type AttendanceReport, type Me, type Overview, type Page } from "../api";
 import { Logo } from "../components/Logo";
-import { NetworkMap } from "../components/NetworkMap";
+import { MiniMap, useNetworkSummary } from "../components/MiniMap";
 import { SeverityIcon } from "../components/ui";
 import { humanMinutes, kindLabel, location, severityLabel, stopwatch } from "../format";
 import { LiveIndicator, LiveProvider } from "../live";
 import { useNow } from "../useNow";
 
-const ALL: Set<CustomerState> = new Set(["online", "trend", "low", "offline", "unknown"]);
 const SLA_MS = 15 * 60_000;
 const BAR: Record<Alarm["severity"], string> = { critical: "bg-red-600", major: "bg-orange-500", minor: "bg-yellow-400", warning: "bg-slate-400" };
 
@@ -67,7 +66,7 @@ function Tv({ me }: { me: Me }) {
     queryFn: () => api<Page<Alarm>>(`/alarms${query({ status: "open", limit: 10 })}`),
     refetchInterval: 30_000,
   });
-  const map = useQuery({ queryKey: ["map"], queryFn: fetchMap, refetchInterval: 30_000 });
+  const net = useNetworkSummary();
   const attendance = useQuery({
     queryKey: ["alarms", "tv-attendance", today],
     queryFn: () => api<AttendanceReport>(`/reports/attendance${query({ from: today, to: new Date().toISOString() })}`),
@@ -78,7 +77,7 @@ function Tv({ me }: { me: Me }) {
   const s = attendance.data?.summary;
   const items = alarms.data?.items ?? [];
   const unassigned = alarms.data ? items.filter((a) => !a.assigned_to).length : null;
-  const down = map.data ? map.data.customers.filter((c) => c.state === "offline").length : null;   // null: carregando
+  const down = net.down; // null: carregando
   const pct = ov && ov.onus.total ? (100 * ov.onus.online) / ov.onus.total : null;
 
   return (
@@ -139,8 +138,10 @@ function Tv({ me }: { me: Me }) {
             </p>
           )}
         </section>
-        {map.data && map.data.customers.length > 0 ? (
-          <NetworkMap data={map.data} visible={ALL} className="h-full min-h-[420px]" interactive={false} />
+        {!net.empty ? (
+          <div className="overflow-hidden rounded-xl border border-slate-200">
+            <MiniMap interactive={false} className="h-full min-h-[420px]" />
+          </div>
         ) : (
           <div className="flex items-center justify-center rounded-xl border border-dashed border-slate-300 text-slate-500">
             Importe os clientes para ver o mapa

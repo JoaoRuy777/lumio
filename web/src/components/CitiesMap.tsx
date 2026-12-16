@@ -24,31 +24,50 @@ export function CitiesMap({
   cities,
   onPick,
   className = "h-[520px]",
+  interactive = true,
+  bare = false,
 }: {
   cities: MapCity[];
   onPick: (name: string) => void;
   className?: string;
+  /** false: sem zoom nem arrastar (modo TV) */
+  interactive?: boolean;
+  /** sem borda própria (já está dentro de um cartão) */
+  bare?: boolean;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
-  const fitted = useRef(false);
+  const bounds = useRef<L.LatLngBounds | null>(null);
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
 
   useEffect(() => {
     if (!el.current || map.current) return;
-    const m = L.map(el.current, { zoomControl: true }).setView([-22.2139, -49.9458], 9);
+    const m = L.map(el.current, {
+      zoomControl: interactive,
+      scrollWheelZoom: interactive,
+      dragging: interactive,
+      doubleClickZoom: interactive,
+    }).setView([-22.2139, -49.9458], 9);
     L.tileLayer(TILES, { attribution: ATTRIBUTION, maxZoom: 19 }).addTo(m);
     layer.current = L.layerGroup().addTo(m);
     map.current = m;
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => m.invalidateSize());
+    // o quadro muda de tamanho (layout carregando, tela cheia): ajusta e reenquadra
+    const ro =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => {
+            m.invalidateSize();
+            if (bounds.current) m.fitBounds(bounds.current, { padding: [50, 50], maxZoom: 12 });
+          });
     ro?.observe(el.current);
     return () => {
       ro?.disconnect();
       m.remove();
       map.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -64,11 +83,18 @@ export function CitiesMap({
         .on("click", () => onPickRef.current(c.name))
         .addTo(g);
     }
-    if (!fitted.current && cities.length) {
-      m.fitBounds(L.latLngBounds(cities.map((c) => [c.lat, c.lon] as [number, number])), { padding: [50, 50], maxZoom: 12 });
-      fitted.current = true;
+    if (!bounds.current && cities.length) {
+      bounds.current = L.latLngBounds(cities.map((c) => [c.lat, c.lon] as [number, number]));
+      m.fitBounds(bounds.current, { padding: [50, 50], maxZoom: 12 });
     }
   }, [cities]);
 
-  return <div ref={el} className={`z-0 w-full overflow-hidden rounded-xl border border-slate-200 ${className}`} role="region" aria-label="Mapa das cidades" />;
+  return (
+    <div
+      ref={el}
+      className={`z-0 w-full overflow-hidden ${bare ? "" : "rounded-xl border border-slate-200"} ${className}`}
+      role="region"
+      aria-label="Mapa das cidades"
+    />
+  );
 }
