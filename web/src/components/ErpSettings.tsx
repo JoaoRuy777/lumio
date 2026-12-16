@@ -76,8 +76,9 @@ export function ErpSettings() {
         <form onSubmit={submit} className="max-w-xl space-y-4 p-4" aria-label="Clientes do ERP">
           <p className="text-sm text-slate-600">
             A Lumio lê, a cada hora, a lista de conexões do ERP e mantém a base de clientes em dia: cliente novo entra, quem mudou é
-            atualizado e contrato cancelado sai. A ligação com a ONU é pelo <b>serial</b>. Telefone, plano e CTO completados por CSV
-            (Clientes → Importar) ficam como estão. A Lumio <b>só lê</b>: nada é alterado no ERP.
+            atualizado e contrato cancelado sai. A ligação com a ONU é pelo <b>serial</b>. CTO e porta vêm do ERP quando a CTO está
+            cadastrada na Lumio; o que o ERP não informa fica como estava. Telefone e plano completados por CSV (Clientes → Importar)
+            ficam como estão. A Lumio <b>só lê</b>: nada é alterado no ERP.
           </p>
           {data.enabled && (
             <div
@@ -104,6 +105,8 @@ export function ErpSettings() {
                   {n(s.unmatched)} ainda sem ONU coletada na Lumio.
                   {s.cto_linked !== undefined &&
                     ` ${n(s.cto_linked)} ligados à CTO${s.cto_missing ? ` (${n(s.cto_missing)} com CTO que não está cadastrada na Lumio)` : ""}.`}
+                  {s.port_linked != null &&
+                    ` ${n(s.port_linked)} com porta da CTO${s.ports_freed ? `; ${n(s.ports_freed)} perderam a porta para outro cliente do ERP` : ""}.`}
                 </p>
               )}
             </div>

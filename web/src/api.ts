@@ -382,6 +382,8 @@ export interface ErpStats {
   unmatched: number;
   cto_linked?: number;
   cto_missing?: number;
+  port_linked?: number | null;
+  ports_freed?: number;
 }
 
 export interface ErpIntegration {

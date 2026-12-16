@@ -36,6 +36,8 @@ class ErpStats(BaseModel):
     unmatched: int = 0           # clientes do ERP sem ONU coletada com o mesmo serial
     cto_linked: int = 0          # ligados à CTO pelo nome (splitter_name)
     cto_missing: int = 0         # com CTO no ERP que não está cadastrada na Lumio
+    port_linked: int | None = None   # com porta da CTO (splitter_port); None: sincronização antiga, sem porta
+    ports_freed: int = 0         # perderam a porta porque o ERP a deu a outro cliente
 
 
 class ErpIntegration(BaseModel):

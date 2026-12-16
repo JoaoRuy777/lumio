@@ -2,8 +2,6 @@
 da Way), o notificador lê a lista (ERP falso, httpx.MockTransport) e mantém os clientes em dia,
 sem apagar o que foi completado por CSV. Também a importação CSV parcial."""
 
-import json
-
 import httpx
 import pytest
 
@@ -236,7 +234,7 @@ async def test_liga_cliente_a_cto_pelo_splitter_name(client, net, pool, erp, syn
     ]
     await syncer.run_once()
     s = (await client.get("/api/erp-integration", headers=h)).json()["stats"]
-    assert (s["cto_linked"], s["cto_missing"]) == (1, 1)
+    assert (s["cto_linked"], s["cto_missing"], s["port_linked"], s["ports_freed"]) == (1, 1, 0, 0)
     [ana] = (await get(client, net, "/customers", q="ana"))["items"]
     assert ana["cto_name"] == "C001"
 
@@ -289,7 +287,7 @@ async def test_grava_a_porta_da_cto_que_vem_do_erp(client, net, pool, erp, synce
     ]
     assert await sync() == {"Ana": ("C001", 1), "Bia": ("C001", 2), "Caio": (None, None), "Duda": ("C001", None)}
     async def stats():
-        return json.loads(await pool.fetchval("SELECT erp_sync_stats FROM tenants WHERE erp_sync_stats IS NOT NULL"))
+        return (await client.get("/api/erp-integration", headers=h)).json()["stats"]
 
     s = await stats()
     assert (s["port_linked"], s["ports_freed"]) == (2, 0)
