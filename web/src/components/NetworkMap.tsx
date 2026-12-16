@@ -1,17 +1,15 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { api, type Customer, type CustomerState, type MapCto, type MapCustomer, type MapData, type MapOlt } from "../api";
 import { dbm } from "../format";
 import { HeatLayer, type HeatDatum } from "./heatLayer";
+import { ATTRIBUTION, TILES } from "./mapTiles";
+import { PointsLayer, worldXY, type MapLine, type MapPoint } from "./pointsLayer";
 
 import { CTO_COLOR, CTO_LABEL, STATE_COLOR, STATE_LABEL } from "../mapStates";
 export { STATE_COLOR, STATE_LABEL };
 
-// Mapa base: OpenStreetMap (aberto, sem chave). No modo noturno um filtro de
-// cor escurece as imagens (index.css), sem depender de outro fornecedor.
-const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
 const esc = (s: string | null | undefined) =>
   (s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -35,25 +33,17 @@ function customerPopup(c: Customer): string {
 }
 
 /** Balão do cliente: abre com o que o mapa já tem e completa com a ficha (/customers/{id}). */
-function bindCustomerPopup(marker: L.Layer, c: MapCustomer): L.Layer {
+function openCustomerPopup(m: L.Map, c: MapCustomer) {
   const loading = `
     <div class="lumio-popup">
       <p class="lumio-popup-title">${esc(c.name)}</p>
       <p class="lumio-popup-state" style="color:${STATE_COLOR[c.state]}">● ${STATE_LABEL[c.state]}</p>
       <p class="lumio-popup-muted">carregando…</p>
     </div>`;
-  let full: string | null = null;
-  marker.bindPopup(loading);
-  marker.on("popupopen", (e: L.PopupEvent) => {
-    if (full) return void e.popup.setContent(full);
-    api<Customer>(`/customers/${c.id}`)
-      .then((x) => {
-        full = customerPopup(x);
-        e.popup.setContent(full);
-      })
-      .catch(() => e.popup.setContent(loading.replace("carregando…", "não foi possível carregar a ficha")));
-  });
-  return marker;
+  const popup = L.popup({ offset: [0, -2] }).setLatLng([c.lat!, c.lon!]).setContent(loading).openOn(m);
+  api<Customer>(`/customers/${c.id}`)
+    .then((x) => popup.setContent(customerPopup(x)))
+    .catch(() => popup.setContent(loading.replace("carregando…", "não foi possível carregar a ficha")));
 }
 
 function ctoPopup(t: MapCto): string {
@@ -107,17 +97,15 @@ export interface HeatOverlay {
 // agrupamento: a partir de quantos clientes e até que zoom; só junta quem está sem problema
 const CLUSTER_MIN = 80;
 const CLUSTER_MAX_ZOOM = 15;
-const CLUSTER_PX = 80;
 const CLUSTERED = new Set<CustomerState>(["online", "unknown"]);
 
-function clusterIcon(n: number): L.DivIcon {
-  const size = n < 10 ? 28 : n < 100 ? 34 : 40;
-  return L.divIcon({
-    className: "",
-    iconSize: [size, size],
-    html: `<span class="lumio-cluster" style="width:${size}px;height:${size}px">${n}</span>`,
-  });
-}
+// ordem de desenho: os normais por baixo, os com problema por cima, as CTOs acima dos clientes
+const ORDER: Record<CustomerState, number> = { online: 0, unknown: 1, trend: 2, low: 3, offline: 4 };
+// com mais CTOs que isto no mapa, as sem problema só aparecem a partir de CTO_MIN_ZOOM
+const CTO_ALL_MAX = 300;
+export const CTO_MIN_ZOOM = 15;
+// marcadores que pulsam (HTML): só os sem serviço que estão na tela, até este tanto
+const PULSE_MAX = 150;
 
 export interface FocusTarget {
   lat: number;
@@ -176,7 +164,23 @@ export function NetworkMap({
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
   const heatLayer = useRef<HeatLayer | null>(null);
-  const [zoom, setZoom] = useState(13);
+  const points = useRef<PointsLayer<MapCustomer | MapCto> | null>(null);
+  const pulses = useRef<L.LayerGroup | null>(null);
+
+  // sem serviço na tela: um marcador que pulsa por cima do ponto (o clique cai no ponto do canvas)
+  const syncPulses = () => {
+    const g = pulses.current;
+    if (!g || !points.current) return;
+    g.clearLayers();
+    const off = points.current.visible().filter((x) => x.p.kind === "customer" && (x.p.ref as MapCustomer).state === "offline");
+    for (const { p } of off.slice(-PULSE_MAX)) {
+      L.marker([p.lat, p.lon], {
+        icon: L.divIcon({ className: "", iconSize: [0, 0], html: '<span class="lumio-pulse"></span>' }),
+        interactive: false,
+        keyboard: false,
+      }).addTo(g);
+    }
+  };
 
   // cria o mapa uma vez
   useEffect(() => {
@@ -189,11 +193,26 @@ export function NetworkMap({
       dragging: interactive,
     }).setView([-22.2139, -49.9458], 13);
     tiles.current = L.tileLayer(TILES, { attribution: ATTRIBUTION, maxZoom: 19 }).addTo(m);
+    points.current = new PointsLayer<MapCustomer | MapCto>().addTo(m);
+    pulses.current = L.layerGroup().addTo(m);
     layer.current = L.layerGroup().addTo(m);
     pickLayer.current = L.layerGroup().addTo(m);
     map.current = m;
-    m.on("click", (e: L.LeafletMouseEvent) => onPickRef.current?.(e.latlng.lat, e.latlng.lng));
-    m.on("zoomend", () => setZoom(m.getZoom()));
+    // clientes e CTOs estão no canvas: o clique acha o item pela posição
+    m.on("click", (e: L.LeafletMouseEvent) => {
+      const hit = points.current?.hit(e.containerPoint);
+      if (hit && "group" in hit) return void m.fitBounds(hit.group.bounds, { padding: [40, 40], maxZoom: CLUSTER_MAX_ZOOM + 1 });
+      if (hit && hit.point.kind === "cto") {
+        const t = hit.point.ref as MapCto;
+        return void L.popup({ offset: [0, -4] }).setLatLng([t.lat, t.lon]).setContent(ctoPopup(t)).openOn(m);
+      }
+      if (hit) return openCustomerPopup(m, hit.point.ref as MapCustomer);
+      onPickRef.current?.(e.latlng.lat, e.latlng.lng);
+    });
+    m.on("mousemove", (e: L.LeafletMouseEvent) => {
+      if (el.current) el.current.style.cursor = points.current?.hit(e.containerPoint) ? "pointer" : "";
+    });
+    m.on("moveend", syncPulses);
     // links dentro dos cartões navegam sem recarregar a página
     const onClick = (e: MouseEvent) => {
       const a = (e.target as HTMLElement).closest("a[data-link]") as HTMLAnchorElement | null;
@@ -223,89 +242,53 @@ export function NetworkMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // desenha OLTs e clientes a cada atualização dos dados
+  // desenha OLTs, CTOs e clientes a cada atualização dos dados
   useEffect(() => {
     const m = map.current;
     const g = layer.current;
-    if (!m || !g) return;
+    const pl = points.current;
+    if (!m || !g || !pl) return;
     g.clearLayers();
     const olts = new Map(data.olts.map((o) => [o.id, o]));
     const ctos = new Map((data.ctos ?? []).map((t) => [t.id, t]));
     const shown = heat ? [] : data.customers.filter((c) => visible.has(c.state) && c.lat !== null && c.lon !== null);
-    const faded = { weight: 1.5, opacity: 0.45, dashArray: "4 4" };
+    const pts: MapPoint<MapCustomer | MapCto>[] = [];
+    const lines: MapLine[] = [];
 
-    // caminho da fibra afetada: OLT -> CTO -> clientes sem serviço (sem CTO, direto da OLT)
     for (const c of shown) {
+      const [wx, wy] = worldXY(c.lat!, c.lon!);
+      pts.push({
+        kind: "customer", lat: c.lat!, lon: c.lon!, wx, wy, color: STATE_COLOR[c.state], size: c.state === "online" ? 4.5 : 6,
+        order: ORDER[c.state], groupable: CLUSTERED.has(c.state), ref: c,
+      });
+      // caminho da fibra afetada: CTO (ou a OLT, sem CTO) -> cliente sem serviço
       if (c.state !== "offline") continue;
       const t = showCtos && c.cto_id ? ctos.get(c.cto_id) : undefined;
       const o = c.olt_id ? olts.get(c.olt_id) : undefined;
-      const from = t ? [t.lat, t.lon] : o?.lat != null && o.lon != null ? [o.lat, o.lon] : null;
-      if (from) L.polyline([from as [number, number], [c.lat!, c.lon!]], { color: STATE_COLOR.offline, ...faded }).addTo(g);
+      const from = t ? worldXY(t.lat, t.lon) : o?.lat != null && o.lon != null ? worldXY(o.lat, o.lon) : null;
+      if (from) lines.push({ a: from, b: [wx, wy], color: STATE_COLOR.offline, width: 1.5 });
     }
     if (showCtos) {
       for (const t of ctos.values()) {
+        const bad = t.state === "down" || t.state === "partial";
         const o = t.olt_id ? olts.get(t.olt_id) : undefined;
-        if ((t.state === "down" || t.state === "partial") && o?.lat != null && o.lon != null) {
-          L.polyline([[o.lat, o.lon], [t.lat, t.lon]], { color: CTO_COLOR[t.state], ...faded, weight: 2.5 }).addTo(g);
+        if (bad && o?.lat != null && o.lon != null) lines.push({ a: worldXY(o.lat, o.lon), b: worldXY(t.lat, t.lon), color: CTO_COLOR[t.state], width: 2.5 });
+        if (highlight?.has(t.id)) {
+          // em destaque (viabilidade): marcador com nome e portas livres
+          L.marker([t.lat, t.lon], { icon: ctoIcon(t, true), zIndexOffset: 900 }).bindPopup(ctoPopup(t)).addTo(g);
+          continue;
         }
+        const [wx, wy] = worldXY(t.lat, t.lon);
+        // de longe, só as CTOs com problema: numa cidade inteira as outras são milhares de losangos
+        pts.push({
+          kind: "cto", lat: t.lat, lon: t.lon, wx, wy, color: CTO_COLOR[t.state], size: 8, order: bad ? 11 : 10, groupable: false,
+          minZoom: bad || ctos.size < CTO_ALL_MAX ? undefined : CTO_MIN_ZOOM, ref: t,
+        });
       }
     }
     // longe e com muitos clientes: junta os sem problema em grupos (clique aproxima)
-    const z = m.getZoom();
-    const solo = new Set<MapCustomer>(shown);
-    if (shown.length >= CLUSTER_MIN && z < CLUSTER_MAX_ZOOM) {
-      const cells = new Map<string, MapCustomer[]>();
-      for (const c of shown) {
-        if (!CLUSTERED.has(c.state)) continue;
-        const p = m.project([c.lat!, c.lon!], z);
-        const key = `${Math.floor(p.x / CLUSTER_PX)}:${Math.floor(p.y / CLUSTER_PX)}`;
-        cells.set(key, [...(cells.get(key) ?? []), c]);
-      }
-      for (const members of cells.values()) {
-        if (members.length < 2) continue;
-        for (const c of members) solo.delete(c);
-        const lat = members.reduce((s, c) => s + c.lat!, 0) / members.length;
-        const lon = members.reduce((s, c) => s + c.lon!, 0) / members.length;
-        const box = L.latLngBounds(members.map((c) => [c.lat!, c.lon!] as [number, number]));
-        L.marker([lat, lon], { icon: clusterIcon(members.length), title: `${members.length} clientes com serviço` })
-          .on("click", () => m.fitBounds(box, { padding: [40, 40], maxZoom: CLUSTER_MAX_ZOOM + 1 }))
-          .addTo(g);
-      }
-    }
-    // clientes: os normais por baixo, os com problema por cima
-    const order: CustomerState[] = ["online", "unknown", "trend", "low", "offline"];
-    for (const state of order) {
-      for (const c of shown.filter((x) => x.state === state && solo.has(x))) {
-        if (state === "offline") {
-          bindCustomerPopup(
-            L.marker([c.lat!, c.lon!], {
-              icon: L.divIcon({ className: "", iconSize: [0, 0], html: '<span class="lumio-pulse"></span>' }),
-              keyboard: false,
-            }),
-            c,
-          ).addTo(g);
-        } else {
-          bindCustomerPopup(
-            L.circleMarker([c.lat!, c.lon!], {
-              radius: state === "online" ? 4.5 : 6,
-              color: "#ffffff",
-              weight: 1.5,
-              fillColor: STATE_COLOR[state],
-              fillOpacity: 0.95,
-            }),
-            c,
-          ).addTo(g);
-        }
-      }
-    }
-    if (showCtos) {
-      for (const t of ctos.values()) {
-        const hl = highlight?.has(t.id) ?? false;
-        L.marker([t.lat, t.lon], { icon: ctoIcon(t, hl), zIndexOffset: hl ? 900 : 500 })
-          .bindPopup(ctoPopup(t))
-          .addTo(g);
-      }
-    }
+    const many = shown.length >= CLUSTER_MIN;
+    pl.setData(pts, lines, (z) => many && z < CLUSTER_MAX_ZOOM);
     for (const o of data.olts) {
       if (o.lat == null || o.lon == null) continue;
       L.marker([o.lat, o.lon], { icon: oltIcon(o), zIndexOffset: 1000 })
@@ -331,7 +314,8 @@ export function NetworkMap({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, visible, showCtos, highlight, zoom, !!heat]);
+    syncPulses();
+  }, [data, visible, showCtos, highlight, !!heat]);
 
   // mancha de calor
   useEffect(() => {

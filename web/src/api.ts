@@ -687,6 +687,35 @@ export function encodeMap(data: MapData): MapWire {
 
 export const fetchMap = async (): Promise<MapData> => decodeMap(await api<MapWire>("/map"));
 
+/** Só uma cidade (nome como em /map/cities). */
+export const fetchCityMap = async (city: string): Promise<MapData> =>
+  decodeMap(await api<MapWire>(`/map?city=${encodeURIComponent(city)}`));
+
+/** Cidade da rede na entrada do mapa: tamanho e problemas de cada uma. */
+export interface MapCity {
+  name: string;
+  lat: number;
+  lon: number;
+  /** [[sul, oeste], [norte, leste]], sem os endereços soltos longe da cidade */
+  bounds: [[number, number], [number, number]];
+  customers: number;
+  online: number;
+  offline: number;
+  low: number;
+  trend: number;
+  unknown: number;
+  ctos: number;
+  ctos_alert: number;
+  free_ports: number;
+  tickets: number;
+}
+
+/** Sem cidades (provedor pequeno ou sem a cidade no cadastro): lista vazia, e o painel abre o mapa inteiro. */
+export interface MapCities {
+  cities: MapCity[];
+  customers: number;
+}
+
 // ------------------------------------------------------------------ CTOs e viabilidade
 
 export type CtoState = "ok" | "partial" | "down" | "empty";

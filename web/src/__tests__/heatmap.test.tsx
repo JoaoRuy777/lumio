@@ -35,7 +35,7 @@ const heat = (layer: HeatData["layer"], days = 7): HeatData =>
 describe("mapa de calor", () => {
   it("troca de camada e de período e lista os pontos críticos", async () => {
     const calls = mockApi({
-      "GET /map": () => ({ json: encodeMap(map) }),
+      "GET /map/cities": () => ({ json: { cities: [], customers: 0 } }), "GET /map": () => ({ json: encodeMap(map) }),
       "GET /map/heat": (_b, url) => ({ json: heat(url.searchParams.get("layer") as HeatData["layer"], Number(url.searchParams.get("days"))) }),
     });
     const { MapPage } = await import("../pages/MapPage");

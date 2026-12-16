@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { encodeMap, type Customer, type Cto, type MapData } from "../api";
+import { encodeMap, type Customer, type Cto, type MapCity, type MapData } from "../api";
 import { mapAt, spansByCustomer, timelineEvents, type TimelineData } from "../timeline";
 import { mockApi, renderWithQuery } from "./helpers";
 
@@ -10,6 +10,19 @@ vi.mock("../components/NetworkMap", () => ({
   NetworkMap: ({ data }: { data: MapData }) => (
     <div aria-label="Mapa da rede">
       {data.customers.map((c) => `${c.name}:${c.state}`).join(", ")} | {(data.ctos ?? []).map((t) => `${t.name}:${t.state}`).join(", ")}
+    </div>
+  ),
+}));
+
+// a entrada por cidade também usa o Leaflet: vira um botão por cidade
+vi.mock("../components/CitiesMap", () => ({
+  CitiesMap: ({ cities, onPick }: { cities: MapCity[]; onPick: (n: string) => void }) => (
+    <div aria-label="Mapa das cidades">
+      {cities.map((c) => (
+        <button key={c.name} onClick={() => onPick(c.name)}>
+          bolha {c.name}
+        </button>
+      ))}
     </div>
   ),
 }));
@@ -79,7 +92,7 @@ describe("mapa: filtros, chamado e linha do tempo", () => {
   const shown = () => screen.getByLabelText("Mapa da rede").textContent ?? "";
 
   it("filtra por OLT, PON e bairro", async () => {
-    mockApi({ "GET /map": () => ({ json: encodeMap(map) }) });
+    mockApi({ "GET /map/cities": () => ({ json: { cities: [], customers: 0 } }), "GET /map": () => ({ json: encodeMap(map) }) });
     const { MapPage } = await import("../pages/MapPage");
     renderWithQuery(<MapPage />);
     await userEvent.selectOptions(await screen.findByLabelText("Filtrar por OLT"), "olt-1");
@@ -93,7 +106,7 @@ describe("mapa: filtros, chamado e linha do tempo", () => {
   });
 
   it("abre só os clientes do chamado", async () => {
-    mockApi({ "GET /map": () => ({ json: encodeMap(map) }) });
+    mockApi({ "GET /map/cities": () => ({ json: { cities: [], customers: 0 } }), "GET /map": () => ({ json: encodeMap(map) }) });
     const { MapPage } = await import("../pages/MapPage");
     renderWithQuery(<MapPage />, { route: "/mapa?chamado=t1" });
     await waitFor(() => expect(shown()).toBe("Ana:offline | CTO-01:partial"));
@@ -104,7 +117,7 @@ describe("mapa: filtros, chamado e linha do tempo", () => {
   });
 
   it("volta no tempo e lista as levas de quedas", async () => {
-    const calls = mockApi({ "GET /map": () => ({ json: encodeMap(map) }), "GET /map/timeline": () => ({ json: tl }) });
+    const calls = mockApi({ "GET /map/cities": () => ({ json: { cities: [], customers: 0 } }), "GET /map": () => ({ json: encodeMap(map) }), "GET /map/timeline": () => ({ json: tl }) });
     const { MapPage } = await import("../pages/MapPage");
     renderWithQuery(<MapPage />);
     await userEvent.click(await screen.findByRole("button", { name: "Linha do tempo" }));
@@ -124,5 +137,52 @@ describe("mapa: filtros, chamado e linha do tempo", () => {
     expect(shown()).toContain("Ana:offline");
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Janela" }), "168");
     await waitFor(() => expect(calls.map((c) => c.url.search)).toContain("?hours=168"));
+  });
+});
+
+describe("mapa por cidade", () => {
+  const shown = () => screen.getByLabelText("Mapa da rede").textContent ?? "";
+  const city = (name: string, over: Partial<MapCity> = {}): MapCity => ({
+    name, lat: -22.2, lon: -49.9, bounds: [[-22.3, -50], [-22.1, -49.8]], customers: 2, online: 2, offline: 0, low: 0,
+    trend: 0, unknown: 0, ctos: 1, ctos_alert: 0, free_ports: 6, tickets: 0, ...over,
+  });
+  const cities = { cities: [city("Marília", { customers: 3, online: 2, offline: 1, tickets: 1 }), city("Garça")], customers: 5 };
+  const garca: MapData = { olts: [map.olts[1]], customers: [map.customers[3]], ctos: [] };
+
+  it("abre pelas cidades e carrega só a escolhida", async () => {
+    const calls = mockApi({
+      "GET /map/cities": () => ({ json: cities }),
+      "GET /map": (_b, url) => ({ json: encodeMap(url.searchParams.get("city") === "Garça" ? garca : map) }),
+    });
+    const { MapPage } = await import("../pages/MapPage");
+    renderWithQuery(<MapPage />);
+    const list = (await screen.findByText("Cidades")).closest("section")!;
+    expect(within(list).getByRole("button", { name: /Marília.*1 sem serviço/ })).toBeInTheDocument();
+    expect(screen.getByText(/2 cidades · 5 clientes no mapa · 1 sem serviço/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Buscar cidade"), "garca");
+    expect(within(list).queryByRole("button", { name: /Marília/ })).toBeNull();
+
+    await userEvent.click(within(list).getByRole("button", { name: /Garça/ }));
+    expect(await screen.findByRole("heading", { name: "Mapa da rede · Garça" })).toBeInTheDocument();
+    await waitFor(() => expect(shown()).toBe("Davi:online | "));
+    expect(calls.filter((c) => c.key === "GET /map").map((c) => c.url.search)).toEqual(["?city=Gar%C3%A7a"]);
+
+    await userEvent.selectOptions(screen.getByLabelText("Cidade"), "Marília");
+    await waitFor(() => expect(shown()).toContain("Ana:offline"));
+    await userEvent.click(screen.getByRole("button", { name: "← Todas as cidades" }));
+    expect(await screen.findByRole("button", { name: "bolha Garça" })).toBeInTheDocument();
+  });
+
+  it("vindo de um chamado, descobre a cidade dele", async () => {
+    const calls = mockApi({
+      "GET /map/cities": () => ({ json: cities }),
+      "GET /map/locate": () => ({ json: { city: "Marília" } }),
+      "GET /map": () => ({ json: encodeMap(map) }),
+    });
+    const { MapPage } = await import("../pages/MapPage");
+    renderWithQuery(<MapPage />, { route: "/mapa?chamado=t1" });
+    await waitFor(() => expect(shown()).toBe("Ana:offline | CTO-01:partial"));
+    expect(screen.getByRole("heading", { name: "Mapa da rede · Marília" })).toBeInTheDocument();
+    expect(calls.find((c) => c.key === "GET /map/locate")!.url.search).toBe("?ticket=t1");
   });
 });

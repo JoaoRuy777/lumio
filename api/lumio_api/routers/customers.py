@@ -8,6 +8,8 @@ import json
 import re
 import time
 import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -15,7 +17,7 @@ import asyncpg
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
-from .. import trend
+from .. import mapcity, trend
 from ..audit import audit
 from ..deps import Admin, TenantDb, User, settings
 from .ctos import CTO_GROUP, CTO_SELECT, cto_state
@@ -345,7 +347,7 @@ MAP_CODED = ("state", "olt_id", "olt_name", "pon", "district", "ticket_id", "cto
 MAP_SQL = f"""
     SELECT x.id::text AS id, x.name, x.phone, round(x.lat::numeric, 6)::float8 AS lat, round(x.lon::numeric, 6)::float8 AS lon,
            x.state, x.olt_id::text AS olt_id, x.olt_name, x.pon, x.district, x.ticket_id::text AS ticket_id,
-           x.cto_id::text AS cto_id, x.cto_name
+           x.cto_id::text AS cto_id, x.cto_name, x.city
     FROM ({CUSTOMER_SELECT}) x WHERE x.lat IS NOT NULL AND x.lon IS NOT NULL
 """
 
@@ -364,7 +366,7 @@ CTO_PLAIN = ("id", "name", "lat", "lon", "ports", "used", "free", "online", "off
 CTO_CODED = ("state", "olt_id", "olt_name", "pon", "splitter", "ticket_id")
 
 
-async def map_ctos(db) -> dict:
+async def map_cto_rows(db) -> list[dict]:
     rows = []
     for r in await db.fetch(CTO_SELECT + CTO_GROUP + " ORDER BY lower(t.name)"):
         rows.append({
@@ -375,10 +377,20 @@ async def map_ctos(db) -> dict:
             "olt_id": r["olt_id"] and str(r["olt_id"]), "olt_name": r["olt_name"], "pon": r["pon"],
             "splitter": r["splitter"], "ticket_id": r["ticket_id"] and str(r["ticket_id"]),
         })
-    return map_columns(rows, CTO_PLAIN, CTO_CODED)
+    return rows
 
 
-async def _build_map(db) -> bytes:
+@dataclass
+class MapBase:
+    """Tudo o que o mapa desenha, de uma vez, com a cidade de cada item (mapcity)."""
+    customers: list
+    ctos: list[dict]
+    olts: list[dict]
+    where: mapcity.Assignment
+    out: dict = field(default_factory=dict)     # respostas prontas: "" (tudo), "cities" ou a chave da cidade
+
+
+async def _build_base(db) -> MapBase:
     rows = await db.fetch(MAP_SQL)
     olts = []
     for o in await db.fetch(
@@ -395,12 +407,74 @@ async def _build_map(db) -> bytes:
                 lat = sum(r["lat"] for r in mine) / len(mine)
                 lon = sum(r["lon"] for r in mine) / len(mine)
         olts.append(MapOlt(id=o["id"], name=o["name"], lat=lat, lon=lon, located=located, reachable=o["reachable"],
-                           onus_total=o["onus_total"], onus_online=o["onus_online"], open_alarms=o["open_alarms"]))
-    return json.dumps({
-        "olts": [o.model_dump(mode="json") for o in olts],
-        "ctos": await map_ctos(db),
-        "customers": map_columns(rows),
-    }, separators=(",", ":"), ensure_ascii=False).encode()
+                           onus_total=o["onus_total"], onus_online=o["onus_online"],
+                           open_alarms=o["open_alarms"]).model_dump(mode="json"))
+    ctos = await map_cto_rows(db)
+    return MapBase(rows, ctos, olts, mapcity.assign(rows, ctos, olts))
+
+
+def _dump(obj) -> bytes:
+    return json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def _map_body(base: MapBase, key: str | None) -> bytes:
+    """O mapa inteiro (key None) ou só o de uma cidade: clientes e CTOs dela e as OLTs que a atendem."""
+    if key is None:
+        customers, ctos, olts = base.customers, base.ctos, base.olts
+    else:
+        customers = [r for r, k in zip(base.customers, base.where.customers) if k == key]
+        ctos = [t for t, k in zip(base.ctos, base.where.ctos) if k == key]
+        mine = {r["olt_id"] for r in customers} | {t["olt_id"] for t in ctos}
+        olts = [o for o in base.olts if o["id"] in mine or base.where.olts.get(o["id"]) == key]
+    return _dump({"olts": olts, "ctos": map_columns(ctos, CTO_PLAIN, CTO_CODED), "customers": map_columns(customers)})
+
+
+def _cities_body(base: MapBase) -> bytes:
+    stats = {k: {"customers": 0, "online": 0, "offline": 0, "low": 0, "trend": 0, "unknown": 0,
+                 "ctos": 0, "ctos_alert": 0, "free_ports": 0, "tickets": set()} for k in base.where.cities}
+    for r, k in zip(base.customers, base.where.customers):
+        if k is None:
+            continue
+        s = stats[k]
+        s["customers"] += 1
+        s[r["state"]] += 1
+        if r["ticket_id"]:
+            s["tickets"].add(r["ticket_id"])
+    for t, k in zip(base.ctos, base.where.ctos):
+        if k is None:
+            continue
+        s = stats[k]
+        s["ctos"] += 1
+        s["free_ports"] += t["free"]
+        s["ctos_alert"] += t["state"] in ("down", "partial")
+    cities = []
+    for k, c in base.where.cities.items():
+        s = stats[k]
+        s["tickets"] = len(s["tickets"])
+        cities.append({"name": c.name, "lat": round(c.lat, 6), "lon": round(c.lon, 6),
+                       "bounds": [[round(x, 6) for x in p] for p in c.bounds], **s})
+    cities.sort(key=lambda c: (-c["customers"], c["name"]))
+    return _dump({"cities": cities, "customers": len(base.customers)})
+
+
+async def _map_base(db, request: Request, tenant) -> MapBase:
+    """O mapa montado, guardado por provedor (LUMIO_MAP_CACHE_S): várias telas e cidades não refazem o trabalho."""
+    ttl = settings(request).map_cache_s
+    cache: dict = request.app.state.__dict__.setdefault("map_cache", {})
+    hit = cache.get(tenant)
+    now = time.monotonic()
+    if ttl > 0 and hit and hit[0] > now:
+        return hit[1]
+    base = await _build_base(db)
+    if ttl > 0:
+        cache[tenant] = (now + ttl, base)
+    return base
+
+
+def _cached(base: MapBase, name: str, make) -> Response:
+    if name not in base.out:
+        base.out[name] = make()
+    return Response(base.out[name], media_type="application/json")
 
 
 @router.get("/map", summary="OLTs, CTOs e clientes com coordenadas, com o estado de cada um",
@@ -408,19 +482,39 @@ async def _build_map(db) -> bytes:
                         'de poucos valores (estado, OLT, PON...) como {"v": valores distintos, "i": índice de cada item}. '
                         "Clientes: id, name, phone, lat, lon + state, olt_id, olt_name, pon, district, ticket_id, "
                         "cto_id, cto_name. CTOs: id, name, lat, lon, ports, used, free, online, offline, address + state, "
-                        "olt_id, olt_name, pon, splitter, ticket_id. Fichas completas: /customers/{id} e /ctos/{id}.")
-async def network_map(user: User, db: TenantDb, request: Request) -> Response:
-    ttl = settings(request).map_cache_s
-    cache: dict = request.app.state.__dict__.setdefault("map_cache", {})
-    hit = cache.get(user.tenant_id)
-    now = time.monotonic()
-    if ttl > 0 and hit and hit[0] > now:
-        body = hit[1]
-    else:
-        body = await _build_map(db)
-        if ttl > 0:
-            cache[user.tenant_id] = (now + ttl, body)
-    return Response(body, media_type="application/json")
+                        "olt_id, olt_name, pon, splitter, ticket_id. Fichas completas: /customers/{id} e /ctos/{id}. "
+                        "Com city, só a cidade (nome como em /map/cities; grafia e acento não importam).")
+async def network_map(user: User, db: TenantDb, request: Request,
+                      city: Annotated[str | None, Query(max_length=100)] = None) -> Response:
+    base = await _map_base(db, request, user.tenant_id)
+    if city is None:
+        return _cached(base, "", lambda: _map_body(base, None))
+    key = mapcity.city_key(city) or "-"
+    return _cached(base, "city:" + key, lambda: _map_body(base, key))
+
+
+@router.get("/map/cities", summary="Cidades da rede, com clientes, quedas e CTOs de cada uma",
+            description="Entrada do mapa da rede. Sem cidades (provedor pequeno ou sem a cidade no cadastro), a "
+                        "lista vem vazia e o painel abre o mapa inteiro. bounds: [[sul, oeste], [norte, leste]].")
+async def map_cities(user: User, db: TenantDb, request: Request) -> Response:
+    base = await _map_base(db, request, user.tenant_id)
+    return _cached(base, "cities", lambda: _cities_body(base))
+
+
+@router.get("/map/locate", summary="Em que cidade do mapa fica uma CTO ou um chamado")
+async def map_locate(user: User, db: TenantDb, request: Request,
+                     cto: UUID | None = None, ticket: UUID | None = None) -> dict:
+    base = await _map_base(db, request, user.tenant_id)
+    votes: Counter = Counter()
+    if cto is not None:
+        votes.update(k for t, k in zip(base.ctos, base.where.ctos) if t["id"] == str(cto))
+    if ticket is not None:
+        tid = str(ticket)
+        votes.update(k for r, k in zip(base.customers, base.where.customers) if r["ticket_id"] == tid)
+        votes.update(k for t, k in zip(base.ctos, base.where.ctos) if t["ticket_id"] == tid)
+    votes.pop(None, None)
+    key = votes.most_common(1)[0][0] if votes else None
+    return {"city": base.where.cities[key].name if key else None}
 
 
 @router.get("/customers/{customer_id}", response_model=CustomerOut, summary="Ficha de um cliente (o balão do mapa)")

@@ -74,7 +74,7 @@ describe("mapa e modo TV", () => {
   };
 
   it("mapa lista quem está sem serviço, agrupado pelo chamado", async () => {
-    mockApi({ "GET /map": () => ({ json: encodeMap(data) }) });
+    mockApi({ "GET /map/cities": () => ({ json: { cities: [], customers: 0 } }), "GET /map": () => ({ json: encodeMap(data) }) });
     const { MapPage } = await import("../pages/MapPage");
     renderWithQuery(<MapPage />);
     const panel = (await screen.findByText("Sem serviço (2)")).closest("section")!;
@@ -91,7 +91,7 @@ describe("mapa e modo TV", () => {
         json: { olts: { total: 5, ok: 5, error: 0, late: 0, pending: 0, disabled: 0 }, onus: { total: 256, online: 240, offline: 16, unknown: 0 }, rx_low: 0, rx_trend: 3, customers: 256, alarms: { critical: 1, major: 0, minor: 0, warning: 0, total: 1 }, recent_alarms: [] },
       }),
       "GET /alarms": () => ({ json: { items: [waiting], total: 1 } }),
-      "GET /map": () => ({ json: encodeMap(data) }),
+      "GET /map/cities": () => ({ json: { cities: [], customers: 0 } }), "GET /map": () => ({ json: encodeMap(data) }),
       "GET /reports/attendance": () => ({ json: { summary: { tickets: 4, assumed: 3, unattended: 1, closed: 2, in_progress: 1, tme_min: 6, tma_min: 42, tma_max_min: 60, sla_assume_min: 15, assumed_within_sla_pct: 75 }, operators: [], causes: [] } }),
       "GET /events": () => ({ status: 503 }),
     });

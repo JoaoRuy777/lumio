@@ -290,6 +290,8 @@ Documentação interativa em http://localhost:8000/api/docs. Principais rotas:
 | `POST /api/alarms/{id}/ack` | reconhecer (vale também para as ONUs de um rompimento) |
 | `GET /api/events` | avisos em tempo real (SSE) do provedor logado |
 | `GET /api/pons/{id}/health?hours=24`, `GET /api/pon-health` | saúde de uma PON (quedas, causas, ONUs que mais caem) e as PONs com problema, da pior para a melhor |
+| `GET /api/map/cities` | entrada do mapa: as cidades da rede (clientes, sem serviço, CTOs, chamados); a grafia da cidade é unificada |
+| `GET /api/map?city=Marília` | mapa de uma cidade só (sem `city`, a rede toda); `GET /api/map/locate?ticket=` ou `?cto=` diz a cidade |
 | `GET /api/map/timeline?hours=24` | linha do tempo: as quedas de cada cliente na janela (até 7 dias) |
 | `GET /api/map/heat?layer=outages\|signal\|occupancy&days=7` | mapa de calor: pontos com peso de 0 a 1, os pontos críticos e o total |
 | `POST /api/onus/{id}/reboot`, `GET /api/onus/{id}/commands` | reiniciar a ONU e acompanhar o comando (pendente → enviado → concluído/falhou) |
