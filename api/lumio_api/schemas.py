@@ -59,6 +59,7 @@ class UserOut(BaseModel):
     name: str
     email: str
     role: str
+    is_owner: bool = False      # dono do provedor: não pode ser removido pelo painel
     created_at: datetime
 
 
@@ -71,6 +72,7 @@ class MeOut(BaseModel):
     email: str
     name: str
     role: str
+    is_owner: bool = False          # dono: vê e altera página de status, ACS e ERP
     tenant_id: UUID
     tenant_name: str
     olts: PlanUsage

@@ -1,8 +1,8 @@
 """Clientes vindos do ERP do provedor (API de conexões, ex.: connections_maps.php da Way).
 
-- GET/PUT /erp-integration        admin: endereço e acesso (headers Usuario, Senha e Token) e o
+- GET/PUT /erp-integration        dono: endereço e acesso (headers Usuario, Senha e Token) e o
   estado da última sincronização. Senha e token ficam cifrados e nunca voltam para o painel.
-- POST /erp-integration/sync      admin: pede uma sincronização agora (o notificador faz em até 30 s).
+- POST /erp-integration/sync      dono: pede uma sincronização agora (o notificador faz em até 30 s).
 
 Quem lê o ERP é o notificador (lumio_worker.erp_sync), a cada hora. A Lumio só lê: nunca
 escreve no ERP.
@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from ..audit import audit
-from ..deps import Admin, TenantDb, cipher
+from ..deps import Owner, TenantDb, cipher
 from .acs import normalize_acs_url
 
 router = APIRouter(prefix="/erp-integration", tags=["integração ERP"])
@@ -77,13 +77,13 @@ async def _integration(db) -> ErpIntegration:
 
 
 @router.get("", response_model=ErpIntegration, summary="Clientes do ERP: acesso e estado da sincronização")
-async def get_integration(user: Admin, db: TenantDb) -> ErpIntegration:
+async def get_integration(user: Owner, db: TenantDb) -> ErpIntegration:
     return await _integration(db)
 
 
 @router.put("", response_model=ErpIntegration,
             summary="Define o acesso à API de conexões do ERP (endereço vazio desliga a sincronização)")
-async def update_integration(body: ErpIntegrationUpdate, user: Admin, db: TenantDb,
+async def update_integration(body: ErpIntegrationUpdate, user: Owner, db: TenantDb,
                              request: Request) -> ErpIntegration:
     url = normalize_acs_url(body.url)
     username = body.username.strip() or None
@@ -112,7 +112,7 @@ async def update_integration(body: ErpIntegrationUpdate, user: Admin, db: Tenant
 
 
 @router.post("/sync", response_model=ErpIntegration, summary="Pede uma sincronização agora")
-async def request_sync(user: Admin, db: TenantDb, request: Request) -> ErpIntegration:
+async def request_sync(user: Owner, db: TenantDb, request: Request) -> ErpIntegration:
     if not await db.fetchval("SELECT erp_api_url IS NOT NULL AND erp_api_token_enc IS NOT NULL FROM tenants"):
         raise HTTPException(status.HTTP_409_CONFLICT, "configure o acesso ao ERP antes")
     await db.execute("UPDATE tenants SET erp_sync_requested_at = now() WHERE id = $1", user.tenant_id)

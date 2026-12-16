@@ -76,7 +76,17 @@ describe("clientes do ERP", () => {
 
   it("operador não vê a configuração", () => {
     mockApi({});
-    renderWithQuery(<AccountPage me={{ ...me, role: "operator" }} />);
+    renderWithQuery(<AccountPage me={{ ...me, role: "operator", is_owner: false }} />);
     expect(screen.queryByText("Clientes do ERP")).not.toBeInTheDocument();
+  });
+
+  it("administrador que não é o dono não vê os parâmetros da ferramenta", () => {
+    mockApi({});
+    renderWithQuery(<AccountPage me={{ ...me, is_owner: false }} />);
+    expect(screen.getByRole("heading", { name: "Minha conta" })).toBeInTheDocument();
+    expect(screen.queryByText("Clientes do ERP")).not.toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Clientes do ERP" })).toBeNull();
+    expect(screen.queryByText(/ACS/)).toBeNull();
+    expect(screen.queryByText(/Página de status|página pública/i)).toBeNull();
   });
 });

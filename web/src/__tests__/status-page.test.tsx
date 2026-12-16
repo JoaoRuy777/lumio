@@ -76,7 +76,7 @@ describe("configuração da página pública", () => {
 
   it("operador não vê o cartão", () => {
     mockApi({});
-    renderWithQuery(<AccountPage me={{ ...me, role: "operator" }} />);
+    renderWithQuery(<AccountPage me={{ ...me, role: "operator", is_owner: false }} />);
     expect(screen.queryByText("Página pública de status")).not.toBeInTheDocument();
   });
 });

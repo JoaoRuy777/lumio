@@ -1,8 +1,8 @@
 """ACS TR-069 do provedor.
 
-- GET/PUT /acs-link          admin: endereço do painel (botão "Abrir no ACS" na página da ONU).
+- GET/PUT /acs-link          dono: endereço do painel (botão "Abrir no ACS" na página da ONU).
   Todo usuário recebe o endereço em /auth/me; o técnico entra no ACS com o login dele.
-- GET/PUT /acs-integration   admin: usuário da API do ACS para o coletor ler as CPEs (PPPoE em uso,
+- GET/PUT /acs-integration   dono: usuário da API do ACS para o coletor ler as CPEs (PPPoE em uso,
   WAN, aparelhos conectados, telefone) e o estado da última leitura. A senha fica cifrada e
   nunca volta para o painel.
 """
@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from ..audit import audit
-from ..deps import Admin, TenantDb, cipher
+from ..deps import Owner, TenantDb, cipher
 
 router = APIRouter(prefix="/acs-link", tags=["integração ACS"])
 integration_router = APIRouter(prefix="/acs-integration", tags=["integração ACS"])
@@ -51,12 +51,12 @@ def normalize_acs_url(raw: str) -> str | None:
 
 
 @router.get("", response_model=AcsLink, summary="Endereço do ACS TR-069")
-async def get_acs_link(user: Admin, db: TenantDb) -> AcsLink:
+async def get_acs_link(user: Owner, db: TenantDb) -> AcsLink:
     return AcsLink(url=await db.fetchval("SELECT acs_url FROM tenants"))
 
 
 @router.put("", response_model=AcsLink, summary="Define (ou apaga, com url vazia) o endereço do ACS TR-069")
-async def update_acs_link(body: AcsLinkUpdate, user: Admin, db: TenantDb, request: Request) -> AcsLink:
+async def update_acs_link(body: AcsLinkUpdate, user: Owner, db: TenantDb, request: Request) -> AcsLink:
     url = normalize_acs_url(body.url)
     before = await db.fetchval("SELECT acs_url FROM tenants")
     await db.execute("UPDATE tenants SET acs_url = $1 WHERE id = $2", url, user.tenant_id)
@@ -99,13 +99,13 @@ async def _integration(db) -> AcsIntegration:
 
 
 @integration_router.get("", response_model=AcsIntegration, summary="Leitura das CPEs pela API do ACS: acesso e estado")
-async def get_integration(user: Admin, db: TenantDb) -> AcsIntegration:
+async def get_integration(user: Owner, db: TenantDb) -> AcsIntegration:
     return await _integration(db)
 
 
 @integration_router.put("", response_model=AcsIntegration,
                         summary="Define o usuário da API do ACS (usuário vazio desliga a leitura)")
-async def update_integration(body: AcsIntegrationUpdate, user: Admin, db: TenantDb, request: Request) -> AcsIntegration:
+async def update_integration(body: AcsIntegrationUpdate, user: Owner, db: TenantDb, request: Request) -> AcsIntegration:
     api_url = normalize_acs_url(body.api_url)
     username = body.username.strip() or None
     if username is None:

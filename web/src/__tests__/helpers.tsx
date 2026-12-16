@@ -55,6 +55,7 @@ export const me: Me = {
   email: "admin@a.com.br",
   name: "Ana",
   role: "admin",
+  is_owner: true,
   tenant_id: "t1",
   tenant_name: "Provedor A",
   olts: { used: 1, limit: 2 },

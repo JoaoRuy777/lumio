@@ -174,7 +174,7 @@ async def test_reconhecer_alarme(client, net, pool):
 
 async def test_operador_pode_reconhecer(client, net, pool):
     await net["fiber_cut"]()
-    await pool.execute("UPDATE users SET role = 'operator'")
+    await pool.execute("UPDATE users SET role = 'operator', is_owner = false")
     login = await client.post("/api/auth/login", json={"email": "admin@a.com.br", "password": "senha-forte-123"})
     op = {"Authorization": f"Bearer {login.json()['access_token']}"}
     [cut] = (await client.get("/api/alarms", headers=op)).json()["items"]

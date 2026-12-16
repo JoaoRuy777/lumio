@@ -1,4 +1,7 @@
-"""Usuários do provedor: o administrador cria, lista e remove."""
+"""Usuários do provedor: o administrador cria, lista e remove; o dono mexe nos parâmetros."""
+
+import asyncpg
+import pytest
 
 from .conftest import needs_db, olt_body, signup
 
@@ -65,3 +68,48 @@ async def test_remover_usuario_corta_o_acesso_na_hora(client):
     assert (await client.get("/api/olts", headers=avaliador)).status_code == 401
     me = (await client.get("/api/auth/me", headers=admin)).json()
     assert (await client.delete(f"/api/users/{me['user_id']}", headers=admin)).status_code == 409
+
+
+async def test_so_o_dono_mexe_nos_parametros_da_ferramenta(client):
+    dono = await signup(client)                     # quem cria o provedor é o dono
+    me = (await client.get("/api/auth/me", headers=dono)).json()
+    assert me["is_owner"] is True
+    await client.post("/api/users", headers=dono, json={
+        "name": "Outro Admin", "email": "adm2@a.com.br", "password": "senha-avaliador-1", "role": "admin"})
+    adm = await login(client, "adm2@a.com.br")
+    assert (await client.get("/api/auth/me", headers=adm)).json()["is_owner"] is False
+
+    for path in ("/api/erp-integration", "/api/acs-link", "/api/acs-integration", "/api/status-page"):
+        assert (await client.get(path, headers=dono)).status_code == 200, path
+        assert (await client.get(path, headers=adm)).status_code == 403, path
+        assert (await client.put(path, headers=adm, json={})).status_code == 403, path
+    assert (await client.post("/api/erp-integration/sync", headers=adm)).status_code == 403
+
+    # o resto do que é de administrador continua liberado para o outro admin
+    assert (await client.get("/api/notification-channels", headers=adm)).status_code == 200
+    assert (await client.get("/api/audit-log", headers=adm)).status_code == 200
+
+
+async def test_dono_nao_pode_ser_removido(client):
+    dono = await signup(client)
+    owner_id = (await client.get("/api/auth/me", headers=dono)).json()["user_id"]
+    await client.post("/api/users", headers=dono, json={
+        "name": "Outro Admin", "email": "adm2@a.com.br", "password": "senha-avaliador-1", "role": "admin"})
+    adm = await login(client, "adm2@a.com.br")
+    resp = await client.delete(f"/api/users/{owner_id}", headers=adm)
+    assert resp.status_code == 409 and "dono" in resp.json()["detail"]
+    users = (await client.get("/api/users", headers=adm)).json()["items"]
+    assert [(u["email"], u["is_owner"]) for u in users] == [("admin@a.com.br", True), ("adm2@a.com.br", False)]
+
+
+async def test_um_dono_por_provedor_e_sempre_admin(client, pool):
+    dono = await signup(client)
+    await signup(client, company="Provedor B", email="admin@b.com.br")       # outro provedor, outro dono
+    for email, role in (("adm2@a.com.br", "admin"), ("noc@a.com.br", "operator")):
+        await client.post("/api/users", headers=dono, json={
+            "name": "Fulano", "email": email, "password": "senha-avaliador-1", "role": role})
+    with pytest.raises(asyncpg.UniqueViolationError):
+        await pool.execute("UPDATE users SET is_owner = true WHERE email = 'adm2@a.com.br'")
+    with pytest.raises(asyncpg.CheckViolationError):
+        await pool.execute("UPDATE users SET is_owner = true, role = 'operator' WHERE email = 'admin@a.com.br'")
+    assert await pool.fetchval("SELECT count(*) FROM users WHERE is_owner") == 2

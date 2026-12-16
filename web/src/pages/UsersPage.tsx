@@ -155,10 +155,10 @@ export function UsersPage({ me }: { me: Me }) {
                       {u.id === me.user_id && <span className="ml-1.5 text-xs font-normal text-slate-500">(você)</span>}
                     </td>
                     <td className={`${td} text-slate-600`}>{u.email}</td>
-                    <td className={td}>{roleLabel[u.role]}</td>
+                    <td className={td}>{u.is_owner ? "Dono" : roleLabel[u.role]}</td>
                     <td className={`${td} whitespace-nowrap text-slate-600`}>{dateTime(u.created_at)}</td>
                     <td className={`${td} text-right`}>
-                      {isAdmin && u.id !== me.user_id && (
+                      {isAdmin && u.id !== me.user_id && !u.is_owner && (
                         <Button variant="danger" onClick={() => confirm(`Remover o acesso de ${u.name}?`) && remove.mutate(u)}>
                           Remover
                         </Button>

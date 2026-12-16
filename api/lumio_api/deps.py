@@ -74,6 +74,14 @@ def require_admin(user: Annotated[CurrentUser, Depends(current_user)]) -> Curren
     return user
 
 
+async def require_owner(user: Annotated[CurrentUser, Depends(require_admin)],
+                        db: Annotated[asyncpg.Connection, Depends(tenant_db, scope="function")]) -> CurrentUser:
+    """Dono do provedor: lido no banco a cada pedido (não no token), vale na hora."""
+    if not await db.fetchval("SELECT is_owner FROM users WHERE id = $1", user.user_id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "só o dono do provedor pode alterar os parâmetros da ferramenta")
+    return user
+
+
 def service_auth(
     cfg: Annotated[Settings, Depends(settings)],
     x_service_token: Annotated[str | None, Header()] = None,
@@ -84,6 +92,7 @@ def service_auth(
 
 User = Annotated[CurrentUser, Depends(current_user)]
 Admin = Annotated[CurrentUser, Depends(require_admin)]
+Owner = Annotated[CurrentUser, Depends(require_owner)]     # página de status, ACS e ERP
 # scope="function": a transação é confirmada antes de a resposta sair, então o
 # cliente nunca recebe 200 de algo que depois falhou no COMMIT
 TenantDb = Annotated[asyncpg.Connection, Depends(tenant_db, scope="function")]

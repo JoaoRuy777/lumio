@@ -132,7 +132,7 @@ async def test_testar_conexao_de_olt_salva_usa_a_community_guardada(client, lab)
 
 async def test_operador_nao_altera_cadastro(client, lab, pool):
     headers = await signup(client)
-    await pool.execute("UPDATE users SET role = 'operator'")
+    await pool.execute("UPDATE users SET role = 'operator', is_owner = false")
     login = await client.post("/api/auth/login", json={"email": "admin@a.com.br", "password": "senha-forte-123"})
     op = {"Authorization": f"Bearer {login.json()['access_token']}"}
     assert (await client.get("/api/olts", headers=op)).status_code == 200

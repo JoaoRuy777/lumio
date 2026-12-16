@@ -43,7 +43,7 @@ export function AccountPage({ me }: { me: Me }) {
         <p className="text-sm text-slate-500">Conta</p>
         <h1 className="text-2xl font-bold tracking-tight">Minha conta</h1>
         <p className="text-sm text-slate-500">
-          {me.name} · {me.email} · {roleLabel[me.role]} em {me.tenant_name}
+          {me.name} · {me.email} · {me.is_owner ? "Dono" : roleLabel[me.role]} em {me.tenant_name}
         </p>
       </div>
       <Card title="Trocar senha">
@@ -96,9 +96,10 @@ export function AccountPage({ me }: { me: Me }) {
         </form>
       </Card>
       <TelegramAccount me={me} />
-      {me.role === "admin" && <StatusPageSettings />}
-      {me.role === "admin" && <AcsSettings />}
-      {me.role === "admin" && <ErpSettings />}
+      {/* parâmetros da ferramenta: só o dono do provedor */}
+      {me.is_owner && <StatusPageSettings />}
+      {me.is_owner && <AcsSettings />}
+      {me.is_owner && <ErpSettings />}
     </div>
   );
 }

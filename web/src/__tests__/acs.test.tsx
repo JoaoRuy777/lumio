@@ -22,7 +22,7 @@ describe("integração com o ACS TR-069", () => {
 
   it("operador não vê a configuração", () => {
     mockApi({});
-    renderWithQuery(<AccountPage me={{ ...me, role: "operator" }} />);
+    renderWithQuery(<AccountPage me={{ ...me, role: "operator", is_owner: false }} />);
     expect(screen.queryByText("ACS TR-069")).not.toBeInTheDocument();
   });
 });

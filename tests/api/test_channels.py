@@ -60,7 +60,7 @@ async def test_alterar_testar_e_ver_entregas(client):
 async def test_operador_testa_mas_nao_cria(client, pool):
     h = await signup(client)
     ch = (await client.post("/api/notification-channels", headers=h, json=EMAIL)).json()["channel"]
-    await pool.execute("UPDATE users SET role = 'operator'")
+    await pool.execute("UPDATE users SET role = 'operator', is_owner = false")
     token = (await client.post("/api/auth/login", json={"email": "admin@a.com.br", "password": "senha-forte-123"})).json()
     op = {"Authorization": f"Bearer {token['access_token']}"}
     assert (await client.post("/api/notification-channels", headers=op, json=HOOK)).status_code == 403

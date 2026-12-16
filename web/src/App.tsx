@@ -265,7 +265,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
                 </span>
                 <NavLink to="/conta" className="flex min-w-0 flex-1 flex-col leading-tight" title="Minha conta">
                   <span className="truncate text-sm font-semibold text-white hover:underline">{me.name}</span>
-                  <span className="text-xs text-side-muted">{me.role === "admin" ? "Administrador" : "Operador"}</span>
+                  <span className="text-xs text-side-muted">{me.is_owner ? "Dono" : me.role === "admin" ? "Administrador" : "Operador"}</span>
                 </NavLink>
                 <button
                   className="rounded-md p-1.5 text-side-muted hover:bg-white/10 hover:text-white"

@@ -77,14 +77,14 @@ async def login(body: LoginIn, request: Request) -> TokenOut:
 @router.get("/me", response_model=MeOut)
 async def me(user: User, db: TenantDb) -> MeOut:
     row = await db.fetchrow(
-        "SELECT u.email, u.name, u.role, t.name AS tenant_name, t.olt_limit, t.acs_url, u.telegram_name, "
+        "SELECT u.email, u.name, u.role, u.is_owner, t.name AS tenant_name, t.olt_limit, t.acs_url, u.telegram_name, "
         "       (SELECT count(*) FROM olts) AS olts_used, "
         "       (SELECT telegram_bot FROM notification_channels WHERE type = 'telegram' AND enabled "
         "         ORDER BY created_at LIMIT 1) AS telegram_bot "
         "FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = $1", user.user_id)
     if row is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "usuário não existe mais")
-    return MeOut(user_id=user.user_id, email=row["email"], name=row["name"], role=row["role"],
+    return MeOut(user_id=user.user_id, email=row["email"], name=row["name"], role=row["role"], is_owner=row["is_owner"],
                  tenant_id=user.tenant_id, tenant_name=row["tenant_name"],
                  olts=PlanUsage(used=row["olts_used"], limit=row["olt_limit"]), acs_url=row["acs_url"],
                  telegram_name=row["telegram_name"], telegram_bot=row["telegram_bot"])

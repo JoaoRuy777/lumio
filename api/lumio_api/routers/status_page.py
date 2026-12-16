@@ -1,8 +1,8 @@
 """Página pública de status: o cliente final vê se há interrupção no bairro dele.
 
 - GET  /public/status/{slug}  sem login; só o que a função lumio_public_status libera
-- GET  /status-page           admin: se está ligada e qual o endereço
-- PUT  /status-page           admin: liga/desliga e troca o endereço
+- GET  /status-page           dono: se está ligada e qual o endereço
+- PUT  /status-page           dono: liga/desliga e troca o endereço
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from ..audit import audit
 from ..db import system_tx
-from ..deps import Admin, TenantDb, pool
+from ..deps import Owner, TenantDb, pool
 
 public_router = APIRouter(prefix="/public", tags=["página pública"])
 router = APIRouter(prefix="/status-page", tags=["página pública"])
@@ -74,13 +74,13 @@ async def public_status(slug: str, request: Request, response: Response) -> Publ
 
 
 @router.get("", response_model=StatusPageSettings, summary="Configuração da página pública")
-async def get_settings(user: Admin, db: TenantDb) -> StatusPageSettings:
+async def get_settings(user: Owner, db: TenantDb) -> StatusPageSettings:
     row = await db.fetchrow("SELECT status_page_enabled, slug FROM tenants")
     return StatusPageSettings(enabled=row["status_page_enabled"], slug=row["slug"])
 
 
 @router.put("", response_model=StatusPageSettings, summary="Liga/desliga a página pública e define o endereço")
-async def update_settings(body: StatusPageUpdate, user: Admin, db: TenantDb, request: Request) -> StatusPageSettings:
+async def update_settings(body: StatusPageUpdate, user: Owner, db: TenantDb, request: Request) -> StatusPageSettings:
     slug = body.slug.strip().lower()
     if not SLUG_RE.match(slug):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,

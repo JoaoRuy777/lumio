@@ -12,6 +12,8 @@ export interface Me {
   email: string;
   name: string;
   role: "admin" | "operator";
+  /** Dono do provedor: só ele vê e altera página de status, ACS e ERP. */
+  is_owner?: boolean;
   tenant_id: string;
   tenant_name: string;
   olts: PlanUsage;
@@ -500,6 +502,8 @@ export interface AppUser {
   name: string;
   email: string;
   role: Role;
+  /** Dono do provedor: não pode ser removido pelo painel. */
+  is_owner?: boolean;
   created_at: string;
 }
 

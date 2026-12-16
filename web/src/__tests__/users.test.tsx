@@ -19,6 +19,17 @@ describe("usuários", () => {
     expect(within(other).getByRole("button", { name: "Remover" })).toBeInTheDocument();
   });
 
+  it("mostra o dono e não deixa outro administrador removê-lo", async () => {
+    const dono = { ...ana, is_owner: true };
+    mockApi({ "GET /users": () => ({ json: { items: [dono, noc] } }) });
+    renderWithQuery(<UsersPage me={{ ...me, user_id: "u9", is_owner: false }} />);
+    const row = (await screen.findByText("admin@a.com.br")).closest("tr")!;
+    expect(within(row).getByText("Dono")).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Remover" })).toBeNull();
+    const other = screen.getByText("noc@a.com.br").closest("tr")!;
+    expect(within(other).getByRole("button", { name: "Remover" })).toBeInTheDocument();
+  });
+
   it("administrador cria usuário com o papel escolhido", async () => {
     const calls = mockApi({
       "GET /users": () => ({ json: { items: [ana] } }),

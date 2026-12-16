@@ -38,7 +38,7 @@ describe("menu lateral", () => {
 
   it("mostra quem está logado, leva para a conta e sai", async () => {
     const { onLogout } = setup();
-    expect(await screen.findByRole("link", { name: /Ana.*Administrador/ })).toHaveAttribute("href", "/conta");
+    expect(await screen.findByRole("link", { name: /Ana.*Dono/ })).toHaveAttribute("href", "/conta");
     expect(screen.getByText("Provedor A")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Sair" }));
     expect(onLogout).toHaveBeenCalled();
