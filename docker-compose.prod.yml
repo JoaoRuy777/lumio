@@ -88,6 +88,7 @@ services:
       ACME_EMAIL: ${ACME_EMAIL:?defina ACME_EMAIL no .env}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/caddy-extra:/etc/caddy/extra:ro      # sites extras (*.caddy), ex.: Grafana
       - caddy_data:/data
       - caddy_config:/config
     depends_on:

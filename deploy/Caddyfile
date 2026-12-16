@@ -18,3 +18,6 @@
 		flush_interval -1
 	}
 }
+
+# sites extras da máquina (ex.: Grafana); veja deploy/caddy-extra/README.md
+import /etc/caddy/extra/*.caddy

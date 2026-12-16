@@ -17,3 +17,6 @@ web/playwright-report/
 # backups do banco (deploy/backup.sh)
 backups/
 .neon
+
+# sites extras do Caddy (deploy/caddy-extra): são da máquina
+deploy/caddy-extra/*.caddy
