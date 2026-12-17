@@ -226,3 +226,31 @@ async def test_onu_ja_offline_na_primeira_leitura_e_baseline(processor, pool):
                                "WHERE p.name = '0/1/0' AND n.onu_index = 2")
     historico = await alarms(pool, kind="onu_offline", onu_id=onu2)
     assert [(a["status"], a["baseline"]) for a in historico] == [("cleared", True), ("active", False)]
+
+
+async def test_leitura_que_comecou_antes_da_trap_nao_desfaz_o_rompimento(processor, pool):
+    """Corrida real: a coleta de status começa, a fibra rompe (traps), e a coleta termina
+    entregando a foto de antes. As ONUs não podem "voltar" nem o rompimento sumir."""
+    t0 = datetime.now(timezone.utc)
+    await processor.handle(rec("onu_status", ts=t0, onus=onus("0/1/0") + onus("0/1/1")))
+    inicio_da_leitura = t0 + timedelta(seconds=1)
+    for i in range(8):                                     # rompimento durante a leitura
+        await processor.handle(rec("event", ts=t0 + timedelta(seconds=2), kind="onu_offline", source="trap",
+                                   pon="0/1/1", onu=i))
+    [cut] = await alarms(pool, kind="pon_fiber_cut")
+    # chega a leitura que começou antes das traps: ainda mostra todo mundo online
+    await processor.handle(rec("onu_status", ts=t0 + timedelta(seconds=3),
+                               started_at=inicio_da_leitura.isoformat(timespec="milliseconds"),
+                               onus=onus("0/1/0") + onus("0/1/1")))
+    [cut] = await alarms(pool, kind="pon_fiber_cut")
+    assert cut["status"] == "active"
+    assert all(a["status"] == "active" for a in await alarms(pool, kind="onu_offline"))
+    assert await pool.fetchval("SELECT count(*) FROM onus WHERE online IS FALSE") == 8
+
+    # leitura que começou depois das traps vale: as ONUs voltaram de verdade
+    await processor.handle(rec("onu_status", ts=t0 + timedelta(seconds=6),
+                               started_at=(t0 + timedelta(seconds=5)).isoformat(timespec="milliseconds"),
+                               onus=onus("0/1/0") + onus("0/1/1")))
+    [cut] = await alarms(pool, kind="pon_fiber_cut")
+    assert cut["status"] == "cleared"
+    assert await pool.fetchval("SELECT count(*) FROM onus WHERE online IS FALSE") == 0

@@ -110,9 +110,12 @@ class OltWorker:
     async def collect_status(self) -> None:
         driver = await self._ensure_driver()
         t0 = time.perf_counter()
+        # o worker descarta o estado de ONU que mudou (por trap) depois do início desta leitura
+        started_at = now()
         onus = await driver.onu_status(self.client, self.cfg.target)
         health = await driver.health(self.client, self.cfg.target)
-        await self.emit("onu_status", took_ms=round((time.perf_counter() - t0) * 1000), onus=[asdict(o) for o in onus])
+        await self.emit("onu_status", took_ms=round((time.perf_counter() - t0) * 1000), started_at=started_at,
+                        onus=[asdict(o) for o in onus])
         await self.emit("olt_health", **asdict(health))
 
     async def collect_optical(self) -> None:

@@ -432,18 +432,26 @@ class Processor:
             onlines.append(o["online"])
             serials.append(o.get("serial"))
             pons[onu_id] = (pon_id, o.get("serial"), o.get("cause"))
+        # Leitura velha: a coleta leva segundos e, nesse meio-tempo, uma trap pode ter mudado
+        # a ONU (ex.: rompimento). O estado lido antes da trap não vale para essa ONU: sem isso,
+        # ONUs de um rompimento "voltavam" e o rompimento não era detectado.
+        started = datetime.fromisoformat(r["started_at"]) if r.get("started_at") else None
         changed = await ctx.conn.fetch(
             """
             WITH new AS (SELECT * FROM unnest($1::uuid[], $2::bool[], $3::text[]) AS t(id, online, serial)),
-                 prev AS (SELECT n.id, n.online FROM onus n JOIN new USING (id))
-            UPDATE onus n SET online = new.online, last_seen_at = $4,
+                 prev AS (SELECT n.id, n.online,
+                                 ($5::timestamptz IS NOT NULL AND n.last_change_at > $5) AS stale
+                          FROM onus n JOIN new USING (id))
+            UPDATE onus n SET online = CASE WHEN prev.stale THEN n.online ELSE new.online END,
+                   last_seen_at = $4,
                    serial = coalesce(new.serial, n.serial),
-                   last_change_at = CASE WHEN n.online IS DISTINCT FROM new.online THEN $4 ELSE n.last_change_at END
+                   last_change_at = CASE WHEN NOT prev.stale AND n.online IS DISTINCT FROM new.online THEN $4
+                                         ELSE n.last_change_at END
             FROM new JOIN prev USING (id)
             WHERE n.id = new.id
-            RETURNING n.id, prev.online AS prev, new.online AS online
+            RETURNING n.id, prev.online AS prev, CASE WHEN prev.stale THEN prev.online ELSE new.online END AS online
             """,
-            ids, onlines, serials, ctx.ts,
+            ids, onlines, serials, ctx.ts, started,
         )
         if len(changed) < len(ids):          # alguma posição do cache sumiu (ONU que mudou de lugar)
             self._forget_cache()
