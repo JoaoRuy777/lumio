@@ -30,7 +30,7 @@ describe("clientes do ERP", () => {
     await userEvent.click(within(form).getByRole("button", { name: "Salvar acesso" }));
     await waitFor(() =>
       expect(calls.find((c) => c.key === "PUT /erp-integration")?.body).toEqual({
-        url: on.url, username: "lumio", password: "senha-do-erp", token: "token-do-erp",
+        url: on.url, lookup_url: "", username: "lumio", password: "senha-do-erp", token: "token-do-erp",
       }),
     );
     expect(await within(form).findByText(/Sincronizando/, { selector: "p" })).toBeInTheDocument();

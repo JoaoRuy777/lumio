@@ -6,6 +6,7 @@ import {
   scriptFor,
   type CliScripts,
   type ConnectionTest,
+  type ErpOltName,
   type Olt,
   type OltInput,
   type OltSaved,
@@ -48,6 +49,7 @@ export function OltForm({ olt, onSaved, onCancel }: Props) {
     cli_password: "",
     provision_script_id: olt?.provision_script_id ?? "",
     remove_script_id: olt?.remove_script_id ?? "",
+    erp_name: olt?.erp_name ?? "",
   });
   const [test, setTest] = useState<ConnectionTest | null>(null);
   const [testing, setTesting] = useState(false);
@@ -57,6 +59,12 @@ export function OltForm({ olt, onSaved, onCancel }: Props) {
   const scripts = useQuery({
     queryKey: ["cli-scripts"],
     queryFn: () => api<CliScripts>("/cli-scripts"),
+  });
+  // nomes de OLT que o ERP usa nos clientes (vazio sem a integração com o ERP)
+  const erpNames = useQuery({
+    queryKey: ["erp-olt-names"],
+    queryFn: () => api<ErpOltName[]>("/erp-integration/olt-names"),
+    retry: false,
   });
 
   const set =
@@ -136,6 +144,9 @@ export function OltForm({ olt, onSaved, onCancel }: Props) {
       ...(editing || form.remove_script_id
         ? { remove_script_id: form.remove_script_id }
         : {}),
+      ...(form.erp_name.trim() || olt?.erp_name
+        ? { erp_name: form.erp_name.trim() }
+        : {}),
       ...(form.lat.trim() && form.lon.trim()
         ? {
             lat: Number(form.lat.replace(",", ".")),
@@ -186,6 +197,26 @@ export function OltForm({ olt, onSaved, onCancel }: Props) {
           />
           Coleta ativada
         </label>
+        <Field
+          label="Nome no ERP (opcional)"
+          hint="o ponto de acesso desta OLT no ERP, se for diferente do nome acima; serve para conferir o cadastro dos clientes com a rede"
+        >
+          <input
+            className={inputClass}
+            value={form.erp_name}
+            onChange={set("erp_name")}
+            maxLength={200}
+            list="erp-olt-names"
+            placeholder="ex.: OLT - HW - MARILIA - CENTRO - 01"
+          />
+        </Field>
+        <datalist id="erp-olt-names">
+          {(erpNames.data ?? []).map((n) => (
+            <option key={n.name} value={n.name}>
+              {n.customers} clientes
+            </option>
+          ))}
+        </datalist>
       </Section>
 
       <Section title="Acesso SNMP">

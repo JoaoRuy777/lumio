@@ -54,6 +54,13 @@ class CustomerOut(BaseModel):
     cto_id: UUID | None = None   # caixa (CTO) e porta onde o drop do cliente está ligado
     cto_name: str | None = None
     cto_port: int | None = None
+    pppoe: str | None = None     # do ERP (username da conexão)
+    erp_olt: str | None = None   # onde o ERP diz que o cliente está: OLT (ponto de acesso), slot e porta PON
+    erp_slot: int | None = None
+    erp_pon: int | None = None
+    # cadastro do ERP diferente da posição coletada: 'olt' (outra OLT) ou 'pon' (outra PON na mesma OLT);
+    # None: igual, ou não dá para comparar (sem ONU coletada, ou o nome da OLT do ERP não bate com nenhuma OLT)
+    erp_diff: Literal["olt", "pon"] | None = None
 
 
 class CustomerPage(BaseModel):
@@ -94,14 +101,25 @@ CUSTOMER_SELECT = """
         SELECT DISTINCT ON (a.onu_id) a.onu_id, coalesce(a.parent_id, a.id) AS ticket_id
         FROM alarms a WHERE a.status <> 'cleared' AND a.onu_id IS NOT NULL
         ORDER BY a.onu_id, a.created_at DESC
-    ), risk AS ({trend})
+    ), risk AS ({trend}
+    ), erp_olts AS (
+        SELECT DISTINCT ON (lower(coalesce(erp_name, name))) lower(coalesce(erp_name, name)) AS key, id
+        FROM olts ORDER BY lower(coalesce(erp_name, name)), erp_name IS NULL, name
+    )
     SELECT c.*, c.onu_serial AS serial, n.id AS onu_id, n.olt_id, o.name AS olt_name, p.name AS pon, n.onu_index,
            n.rx_dbm, ot.ticket_id, t.name AS cto_name,
            CASE WHEN n.id IS NULL OR n.online IS NULL THEN 'unknown'
                 WHEN NOT n.online THEN 'offline'
                 WHEN n.rx_dbm < {limit} THEN 'low'
                 WHEN risk.onu_id IS NOT NULL THEN 'trend'
-                ELSE 'online' END AS state
+                ELSE 'online' END AS state,
+           CASE WHEN n.id IS NULL OR eo.id IS NULL THEN NULL
+                WHEN eo.id <> n.olt_id THEN 'olt'
+                WHEN c.erp_slot IS NOT NULL AND c.erp_pon IS NOT NULL
+                     AND (regexp_match(p.name, '([0-9]+)/([0-9]+)$')) IS NOT NULL
+                     AND ((regexp_match(p.name, '([0-9]+)/([0-9]+)$'))[1]::int,
+                          (regexp_match(p.name, '([0-9]+)/([0-9]+)$'))[2]::int) <> (c.erp_slot, c.erp_pon)
+                THEN 'pon' END AS erp_diff
     FROM customers c
     LEFT JOIN onus n ON n.tenant_id = c.tenant_id AND n.serial = c.onu_serial
     LEFT JOIN olts o ON o.id = n.olt_id
@@ -109,6 +127,7 @@ CUSTOMER_SELECT = """
     LEFT JOIN open_tickets ot ON ot.onu_id = n.id
     LEFT JOIN risk ON risk.onu_id = n.id
     LEFT JOIN ctos t ON t.id = c.cto_id
+    LEFT JOIN erp_olts eo ON eo.key = lower(c.erp_olt)
 """.format(trend=trend.TREND_SQL, limit=trend.RX_LIMIT_DBM)
 
 
@@ -119,8 +138,9 @@ def to_customer(row: asyncpg.Record) -> CustomerOut:
 @router.get("/customers", response_model=CustomerPage, summary="Clientes, com o estado da ONU de cada um")
 async def list_customers(
     user: User, db: TenantDb,
-    q: Annotated[str | None, Query(max_length=100, description="nome, código, serial, endereço ou bairro")] = None,
+    q: Annotated[str | None, Query(max_length=100, description="nome, código, serial, PPPoE, endereço ou bairro")] = None,
     state: State | None = None,
+    erp_diff: Annotated[bool, Query(description="só os clientes com cadastro do ERP diferente da rede")] = False,
     olt_id: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -130,6 +150,7 @@ async def list_customers(
         args.append(f"%{q.strip().lower()}%")
         n = len(args)
         where.append(f"(lower(x.name) LIKE ${n} OR lower(coalesce(x.code, '')) LIKE ${n} OR lower(x.serial) LIKE ${n} "
+                     f"OR lower(coalesce(x.pppoe, '')) LIKE ${n} "
                      f"OR lower(coalesce(x.address, '')) LIKE ${n} OR lower(coalesce(x.district, '')) LIKE ${n})")
     if olt_id:
         args.append(olt_id)
@@ -137,6 +158,8 @@ async def list_customers(
     if state:
         args.append(state)
         where.append(f"x.state = ${len(args)}")
+    if erp_diff:
+        where.append("x.erp_diff IS NOT NULL")
     base = f"SELECT * FROM ({CUSTOMER_SELECT}) x"
     cond = (" WHERE " + " AND ".join(where)) if where else ""
     total = await db.fetchval(f"SELECT count(*) FROM ({base}{cond}) y", *args)

@@ -1,7 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ChangeEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import { api, ApiError, query, type Customer, type CustomerState, type ImportResult, type Me, type Page } from "../api";
+import {
+  api,
+  ApiError,
+  query,
+  type Customer,
+  type CustomerState,
+  type ErpLookup,
+  type ImportResult,
+  type Me,
+  type Page,
+} from "../api";
 import { STATE_COLOR, STATE_LABEL } from "../mapStates";
 import { Button, Card, EmptyState, inputClass, Loading, Pager, td, th } from "../components/ui";
 import { dbm } from "../format";
@@ -17,6 +27,76 @@ function StateDot({ state }: { state: CustomerState }) {
       <span className="size-2 rounded-full" style={{ background: STATE_COLOR[state] }} aria-hidden />
       {STATE_LABEL[state]}
     </span>
+  );
+}
+
+/** Onde o ERP diz que o cliente está, quando é diferente da posição coletada. */
+function ErpDiff({ c }: { c: Customer }) {
+  if (!c.erp_diff) return null;
+  const where = [c.erp_diff === "olt" ? c.erp_olt : null, c.erp_slot != null && c.erp_pon != null ? `PON ${c.erp_slot}/${c.erp_pon}` : null]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <p
+      className="mt-1 inline-block rounded bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-800"
+      title="O cadastro do ERP não bate com onde a ONU foi encontrada na rede. Atualize o ERP."
+    >
+      ERP diz: {where || c.erp_olt}
+    </p>
+  );
+}
+
+/** "Consultar no ERP": busca a conexão pelo PPPoE na hora (MAC, serial, OLT, slot e porta; nunca senhas). */
+function ErpLookupButton({ customerId }: { customerId: string }) {
+  const [state, setState] = useState<{ busy: boolean; result?: ErpLookup; error?: string }>({ busy: false });
+
+  async function run() {
+    setState({ busy: true });
+    try {
+      setState({ busy: false, result: await api<ErpLookup>(`/erp-integration/lookup/${customerId}`) });
+    } catch (err) {
+      setState({ busy: false, error: err instanceof ApiError ? err.message : "não foi possível consultar o ERP" });
+    }
+  }
+
+  return (
+    <div className="mt-1">
+      <button type="button" onClick={run} disabled={state.busy} className="text-xs font-medium text-brand-600 hover:underline disabled:opacity-60">
+        {state.busy ? "Consultando…" : state.result || state.error ? "Consultar de novo" : "Consultar no ERP"}
+      </button>
+      {state.error && (
+        <p role="alert" className="text-xs text-red-700">
+          {state.error}
+        </p>
+      )}
+      {state.result && (
+        <div role="status" className="mt-1 rounded bg-slate-50 px-2 py-1 text-xs text-slate-700">
+          {state.result.connections.length === 0 ? (
+            <p>O ERP não encontrou conexão com esse PPPoE.</p>
+          ) : (
+            state.result.connections.map((x, i) => (
+              <dl key={String(x.id ?? i)} className="grid grid-cols-[auto_1fr] gap-x-2">
+                <dt className="text-slate-500">MAC</dt>
+                <dd className="font-mono">{x.mac ?? "—"}</dd>
+                <dt className="text-slate-500">Serial</dt>
+                <dd className="font-mono">{x.serial ?? "—"}</dd>
+                <dt className="text-slate-500">OLT</dt>
+                <dd>
+                  {x.olt_code ?? "—"}
+                  {x.slot != null && x.pon != null ? ` · PON ${x.slot}/${x.pon}` : ""}
+                </dd>
+                {x.ip && (
+                  <>
+                    <dt className="text-slate-500">IP</dt>
+                    <dd className="font-mono">{x.ip}</dd>
+                  </>
+                )}
+              </dl>
+            ))
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -112,12 +192,14 @@ export function CustomersPage({ me }: { me: Me }) {
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const state = (params.get("state") as CustomerState | null) ?? null;
+  const erpDiff = params.get("erp_diff") === "1";
   const offset = Number(params.get("offset") ?? 0);
   const [text, setText] = useState(q);
 
   const { data, isPending } = useQuery({
-    queryKey: ["customers", q, state, offset],
-    queryFn: () => api<Page<Customer>>(`/customers${query({ q: q || null, state, limit: LIMIT, offset })}`),
+    queryKey: ["customers", q, state, erpDiff, offset],
+    queryFn: () =>
+      api<Page<Customer>>(`/customers${query({ q: q || null, state, erp_diff: erpDiff ? "true" : null, limit: LIMIT, offset })}`),
   });
 
   function update(changes: Record<string, string | null>) {
@@ -154,7 +236,7 @@ export function CustomersPage({ me }: { me: Me }) {
       >
         <input
           className={`${inputClass} max-w-sm`}
-          placeholder="Nome, código, serial, endereço ou bairro"
+          placeholder="Nome, código, serial, PPPoE, endereço ou bairro"
           value={text}
           onChange={(e) => setText(e.target.value)}
           aria-label="Buscar cliente"
@@ -172,6 +254,10 @@ export function CustomersPage({ me }: { me: Me }) {
             </option>
           ))}
         </select>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={erpDiff} onChange={(e) => update({ erp_diff: e.target.checked ? "1" : null })} />
+          Só cadastro diferente do ERP
+        </label>
         <Button type="submit" variant="secondary">
           Buscar
         </Button>
@@ -181,8 +267,14 @@ export function CustomersPage({ me }: { me: Me }) {
         {isPending ? (
           <Loading rows={6} />
         ) : !data?.items.length ? (
-          q || state ? (
-            <EmptyState icon="search" title="Nenhum cliente encontrado." text="Tente outro nome, código, serial ou bairro." />
+          erpDiff && !q && !state ? (
+            <EmptyState
+              icon="search"
+              title="Nenhum cadastro diferente da rede."
+              text="Para comparar, a ONU precisa estar coletada e a OLT precisa ter o mesmo nome do ERP (ou o nome do ERP em OLTs → Editar)."
+            />
+          ) : q || state || erpDiff ? (
+            <EmptyState icon="search" title="Nenhum cliente encontrado." text="Tente outro nome, código, serial, PPPoE ou bairro." />
           ) : (
             <EmptyState
               title="Nenhum cliente importado ainda."
@@ -208,6 +300,12 @@ export function CustomersPage({ me }: { me: Me }) {
                       <td className={td}>
                         <p className="font-medium">{c.name}</p>
                         <p className="text-xs text-slate-500">{[c.code, c.plan].filter(Boolean).join(" · ")}</p>
+                        {c.pppoe && (
+                          <p className="text-xs text-slate-500">
+                            PPPoE <span className="font-mono">{c.pppoe}</span>
+                          </p>
+                        )}
+                        {c.pppoe && <ErpLookupButton customerId={c.id} />}
                       </td>
                       <td className={td}>
                         <p>{c.address ?? "—"}</p>
@@ -233,6 +331,7 @@ export function CustomersPage({ me }: { me: Me }) {
                             {c.cto_port ? ` · porta ${c.cto_port}` : ""}
                           </Link>
                         )}
+                        <ErpDiff c={c} />
                       </td>
                       <td className={td}>
                         <StateDot state={c.state} />

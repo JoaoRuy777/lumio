@@ -62,6 +62,56 @@ describe("clientes", () => {
   });
 });
 
+describe("clientes do ERP", () => {
+  it("mostra o PPPoE, o cadastro diferente da rede e filtra por ele", async () => {
+    const calls = mockApi({
+      "GET /customers": (_b, url) => ({
+        json: {
+          items: [customer({ pppoe: "27512811845", erp_olt: "OLT - HW - CENTRO - 02", erp_slot: 1, erp_pon: 3, erp_diff: "olt" })],
+          total: url.searchParams.get("erp_diff") ? 1 : 10,
+        },
+      }),
+    });
+    renderWithQuery(<CustomersPage me={me} />);
+    const row = (await screen.findByText("Maria Souza")).closest("tr")!;
+    expect(within(row).getByText("27512811845")).toBeInTheDocument();
+    expect(within(row).getByText("ERP diz: OLT - HW - CENTRO - 02 · PON 1/3")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Só cadastro diferente do ERP"));
+    await waitFor(() => expect(calls.some((c) => c.url.searchParams.get("erp_diff") === "true")).toBe(true));
+  });
+
+  it("consulta a conexão no ERP na hora e mostra o MAC", async () => {
+    mockApi({
+      "GET /customers": () => ({ json: { items: [customer({ pppoe: "27512811845" })], total: 1 } }),
+      "GET /erp-integration/lookup/c1": () => ({
+        json: {
+          pppoe: "27512811845",
+          checked_at: "2026-12-17T12:00:00Z",
+          connections: [{ id: 53924, pppoe: "27512811845", mac: "48:8f:5a:55:51:31", serial: "FHTT09625974", olt_code: "OLT_MCY", slot: 2, pon: 7, ip: null }],
+        },
+      }),
+    });
+    renderWithQuery(<CustomersPage me={{ ...me, role: "operator" }} />);
+    const row = (await screen.findByText("Maria Souza")).closest("tr")!;
+    await userEvent.click(within(row).getByRole("button", { name: "Consultar no ERP" }));
+    const result = await within(row).findByRole("status");
+    expect(result).toHaveTextContent("48:8f:5a:55:51:31");
+    expect(result).toHaveTextContent("OLT_MCY · PON 2/7");
+    expect(within(row).getByRole("button", { name: "Consultar de novo" })).toBeInTheDocument();
+  });
+
+  it("erro da consulta aparece na linha do cliente", async () => {
+    mockApi({
+      "GET /customers": () => ({ json: { items: [customer({ pppoe: "27512811845" })], total: 1 } }),
+      "GET /erp-integration/lookup/c1": () => ({ status: 409, json: { detail: "a consulta ao ERP não está configurada" } }),
+    });
+    renderWithQuery(<CustomersPage me={me} />);
+    const row = (await screen.findByText("Maria Souza")).closest("tr")!;
+    await userEvent.click(within(row).getByRole("button", { name: "Consultar no ERP" }));
+    expect(await within(row).findByRole("alert")).toHaveTextContent("não está configurada");
+  });
+});
+
 describe("mapa e modo TV", () => {
   const data: MapData = {
     olts: [{ id: "olt-1", name: "HW - ZONA SUL - 01", lat: -22.23, lon: -49.94, located: false, reachable: true, onus_total: 64, onus_online: 48, open_alarms: 1 }],

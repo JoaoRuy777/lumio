@@ -127,14 +127,14 @@ async def create_olt(body: OltCreate, user: Admin, db: TenantDb, request: Reques
         olt_id = await db.fetchval(
             "INSERT INTO olts (tenant_id, name, host, snmp_port, community_enc, status_interval_s, "
             "optical_interval_s, enabled, lat, lon, community_write_enc, cli_protocol, cli_port, cli_user, "
-            "cli_password_enc, provision_script_id, remove_script_id) "
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id",
+            "cli_password_enc, provision_script_id, remove_script_id, erp_name) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id",
             user.tenant_id, body.name.strip(), body.host, body.snmp_port, cipher(request).encrypt(body.community),
             body.status_interval_s, body.optical_interval_s, body.enabled, body.lat, body.lon,
             cipher(request).encrypt(body.community_write) if body.community_write else None,
             body.cli_protocol, body.cli_port, (body.cli_user or "").strip() or None,
             cipher(request).encrypt(body.cli_password) if body.cli_password else None,
-            body.provision_script_id, body.remove_script_id)
+            body.provision_script_id, body.remove_script_id, (body.erp_name or "").strip() or None)
     except asyncpg.ForeignKeyViolationError:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "script não encontrado")
     except asyncpg.UniqueViolationError:
@@ -178,6 +178,8 @@ async def update_olt(olt_id: UUID, body: OltUpdate, user: Admin, db: TenantDb, r
             await _check_scripts(db, changes[key])
     if "name" in changes:
         changes["name"] = changes["name"].strip()
+    if "erp_name" in changes:
+        changes["erp_name"] = changes["erp_name"].strip() or None
     if changes:
         cols = list(changes)
         sets = ", ".join(f"{c} = ${i}" for i, c in enumerate(cols, 2))

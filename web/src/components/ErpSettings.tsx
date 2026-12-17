@@ -5,7 +5,7 @@ import { ago } from "../format";
 import { useToast } from "../toast";
 import { Button, Card, Field, inputClass, Loading } from "./ui";
 
-type Form = { url: string; username: string; password: string; token: string };
+type Form = { url: string; lookup_url: string; username: string; password: string; token: string };
 
 const n = (v: number) => v.toLocaleString("pt-BR");
 
@@ -24,7 +24,7 @@ export function ErpSettings() {
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (data && form === null) setForm({ url: data.url ?? "", username: data.username ?? "", password: "", token: "" });
+    if (data && form === null) setForm({ url: data.url ?? "", lookup_url: data.lookup_url ?? "", username: data.username ?? "", password: "", token: "" });
   }, [data, form]);
 
   const done = (saved: ErpIntegration) => {
@@ -36,7 +36,7 @@ export function ErpSettings() {
     mutationFn: (body: Partial<Form>) => api<ErpIntegration>("/erp-integration", { method: "PUT", body }),
     onSuccess: (saved) => {
       done(saved);
-      setForm({ url: saved.url ?? "", username: saved.username ?? "", password: "", token: "" });
+      setForm({ url: saved.url ?? "", lookup_url: saved.lookup_url ?? "", username: saved.username ?? "", password: "", token: "" });
       toast(saved.enabled ? "Acesso ao ERP salvo: a sincronização começa em até 30 segundos" : "Sincronização com o ERP desligada", "ok");
     },
     onError: (e) => setError(e instanceof ApiError ? e.message : "não foi possível salvar"),
@@ -55,6 +55,7 @@ export function ErpSettings() {
     if (!form) return;
     save.mutate({
       url: form.url,
+      lookup_url: form.lookup_url,
       username: form.username,
       ...(form.password ? { password: form.password } : {}),
       ...(form.token ? { token: form.token } : {}),
@@ -107,6 +108,7 @@ export function ErpSettings() {
                     ` ${n(s.cto_linked)} ligados à CTO${s.cto_missing ? ` (${n(s.cto_missing)} com CTO que não está cadastrada na Lumio)` : ""}.`}
                   {s.port_linked != null &&
                     ` ${n(s.port_linked)} com porta da CTO${s.ports_freed ? `; ${n(s.ports_freed)} perderam a porta para outro cliente do ERP` : ""}.`}
+                  {s.with_pppoe != null && ` ${n(s.with_pppoe)} com PPPoE.`}
                 </p>
               )}
             </div>
@@ -117,6 +119,19 @@ export function ErpSettings() {
               value={form.url}
               onChange={set("url")}
               placeholder="https://apis.seuprovedor.com.br/connections_maps.php"
+              inputMode="url"
+              maxLength={300}
+            />
+          </Field>
+          <Field
+            label="Endereço da consulta de uma conexão (opcional)"
+            hint='liga o botão "Consultar no ERP" na tela de Clientes: busca a conexão pelo PPPoE, na hora, com o mesmo usuário, senha e token. As senhas que o ERP devolve não são guardadas nem mostradas.'
+          >
+            <input
+              className={inputClass}
+              value={form.lookup_url}
+              onChange={set("lookup_url")}
+              placeholder="https://apis.seuprovedor.com.br/conexoes.php"
               inputMode="url"
               maxLength={300}
             />

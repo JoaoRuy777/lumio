@@ -18,7 +18,10 @@ ou na hora, se alguém clicou "Sincronizar agora") e, para cada um:
    na Lumio (por CSV, ou cliente que trocou de porta) fica sem porta. Duas conexões do ERP
    na mesma CTO e porta: o ERP não muda a porta de nenhuma delas. Sem porta no ERP, a porta que o cliente
    tinha fica, a não ser que ele tenha mudado de CTO. Sem splitter_name ou sem a CTO na
-   Lumio, a CTO e a porta que o cliente já tinha ficam.
+   Lumio, a CTO e a porta que o cliente já tinha ficam;
+5. grava o PPPoE (username) e onde o ERP diz que o cliente está ligado: OLT (nome do ponto
+   de acesso), slot e porta PON. São campos só do ERP, sempre com o valor da última leitura
+   (o painel compara com a posição coletada e mostra os cadastros divergentes).
 
 Só lê: nunca escreve no ERP. Senha e token não vão para logs nem para a mensagem de erro.
 """
@@ -103,6 +106,15 @@ def parse_port(raw) -> int | None:
     return v if 1 <= v <= 128 else None
 
 
+def parse_index(raw) -> int | None:
+    """slot_olt / port_olt do ERP: 0..127 (Huawei conta a porta a partir de 0); vazio ou fora -> None."""
+    try:
+        v = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    return v if 0 <= v <= 127 else None
+
+
 def _address(c: dict) -> str | None:
     street = _text(c.get("street"))
     if not street:
@@ -122,6 +134,7 @@ class Batch:
     duplicates: int = 0
     no_coords: int = 0
     with_cto: int = 0                 # com splitter_name (nome da CTO) no ERP
+    with_pppoe: int = 0
 
 
 def build_customers(conexoes: list[dict]) -> Batch:
@@ -158,13 +171,19 @@ def build_customers(conexoes: list[dict]) -> Batch:
             "lat": lat, "lon": lon,
             "cto": _text(c.get("splitter_name"), 60),
             "cto_port": parse_port(c.get("splitter_port")),
+            "pppoe": _text(c.get("username"), 100),
+            "erp_olt": _text(c.get("authentication_access_point_name")),
+            "erp_slot": parse_index(c.get("slot_olt")),
+            "erp_pon": parse_index(c.get("port_olt")),
         }
     b.no_coords = sum(1 for x in b.customers.values() if x["lat"] is None)
     b.with_cto = sum(1 for x in b.customers.values() if x["cto"])
+    b.with_pppoe = sum(1 for x in b.customers.values() if x["pppoe"])
     return b
 
 
-COLUMNS = ("serial", "code", "name", "address", "district", "city", "lat", "lon", "cto", "cto_port")
+COLUMNS = ("serial", "code", "name", "address", "district", "city", "lat", "lon", "cto", "cto_port",
+           "pppoe", "erp_olt", "erp_slot", "erp_pon")
 
 # Porta só conta com a CTO cadastrada; mesma CTO e porta em duas conexões: o ERP não muda a porta delas.
 STAGE_PORT_SQL = """
@@ -214,9 +233,9 @@ FROM pairs p WHERE c.id = p.id
 UPSERT_SQL = """
 WITH up AS (
     INSERT INTO customers (tenant_id, onu_serial, code, name, address, district, city, lat, lon, cto_id,
-                           cto_port, source, erp_seen_at)
+                           cto_port, source, erp_seen_at, pppoe, erp_olt, erp_slot, erp_pon)
     SELECT $1, s.serial, s.code, s.name, s.address, s.district, s.city, s.lat, s.lon, s.cto_id, s.cto_port,
-           'erp', $2
+           'erp', $2, s.pppoe, s.erp_olt, s.erp_slot, s.erp_pon
     FROM erp_stage s
     ON CONFLICT (tenant_id, onu_serial) DO UPDATE SET
         code = coalesce(EXCLUDED.code, customers.code),
@@ -232,9 +251,11 @@ WITH up AS (
                         THEN NULL ELSE customers.cto_port END,
         source = 'erp',
         erp_seen_at = EXCLUDED.erp_seen_at,
+        pppoe = EXCLUDED.pppoe, erp_olt = EXCLUDED.erp_olt, erp_slot = EXCLUDED.erp_slot, erp_pon = EXCLUDED.erp_pon,
         updated_at = CASE
             WHEN (customers.code, customers.name, customers.address, customers.district, customers.city,
-                  customers.lat, customers.lon, customers.cto_id, customers.cto_port, customers.source)
+                  customers.lat, customers.lon, customers.cto_id, customers.cto_port, customers.source,
+                  customers.pppoe, customers.erp_olt, customers.erp_slot, customers.erp_pon)
                  IS DISTINCT FROM
                  (coalesce(EXCLUDED.code, customers.code), EXCLUDED.name,
                   coalesce(EXCLUDED.address, customers.address), coalesce(EXCLUDED.district, customers.district),
@@ -243,7 +264,8 @@ WITH up AS (
                   coalesce(EXCLUDED.cto_id, customers.cto_id),
                   CASE WHEN EXCLUDED.cto_port IS NOT NULL THEN EXCLUDED.cto_port
                        WHEN EXCLUDED.cto_id IS DISTINCT FROM customers.cto_id AND EXCLUDED.cto_id IS NOT NULL
-                       THEN NULL ELSE customers.cto_port END, 'erp')
+                       THEN NULL ELSE customers.cto_port END, 'erp',
+                  EXCLUDED.pppoe, EXCLUDED.erp_olt, EXCLUDED.erp_slot, EXCLUDED.erp_pon)
             THEN now() ELSE customers.updated_at END
     RETURNING (xmax = 0) AS created
 )
@@ -264,7 +286,7 @@ async def apply(pool: asyncpg.Pool, tenant_id, batch: Batch, now: datetime | Non
         await conn.execute(
             "CREATE TEMP TABLE erp_stage (serial text PRIMARY KEY, code text, name text, address text, "
             "district text, city text, lat double precision, lon double precision, cto text, cto_port integer, "
-            "cto_id uuid) ON COMMIT DROP")
+            "pppoe text, erp_olt text, erp_slot integer, erp_pon integer, cto_id uuid) ON COMMIT DROP")
         await conn.copy_records_to_table(
             "erp_stage", columns=COLUMNS,
             records=[tuple(c[k] for k in COLUMNS) for c in batch.customers.values()])
@@ -288,7 +310,7 @@ async def apply(pool: asyncpg.Pool, tenant_id, batch: Batch, now: datetime | Non
         "cancelled": batch.cancelled, "no_serial": batch.no_serial, "duplicates": batch.duplicates,
         "no_coords": batch.no_coords, "unmatched": unmatched,
         "cto_linked": cto_linked, "cto_missing": cto_missing,
-        "port_linked": port_linked, "ports_freed": ports_freed,
+        "port_linked": port_linked, "ports_freed": ports_freed, "with_pppoe": batch.with_pppoe,
     }
 
 

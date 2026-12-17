@@ -64,6 +64,8 @@ export interface Olt {
   has_cli?: boolean;
   provision_script_id?: string | null;
   remove_script_id?: string | null;
+  /** Nome da OLT no ERP, quando diferente do nome na Lumio. */
+  erp_name?: string | null;
   collection_status: CollectionStatus;
   last_poll_at: string | null;
   last_error: string | null;
@@ -119,6 +121,8 @@ export interface OltInput {
   remove_script_id?: string;
   lat?: number | null;
   lon?: number | null;
+  /** "" = apaga (o ERP usa o mesmo nome da OLT) */
+  erp_name?: string;
 }
 
 export class ApiError extends Error {
@@ -384,6 +388,7 @@ export interface ErpStats {
   cto_missing?: number;
   port_linked?: number | null;
   ports_freed?: number;
+  with_pppoe?: number | null;
 }
 
 export interface ErpIntegration {
@@ -398,6 +403,33 @@ export interface ErpIntegration {
   sync_error: string | null;
   stats: ErpStats | null;
   customers: number;
+  /** Consulta de uma conexão pelo PPPoE ("Consultar no ERP"); null: desligada. */
+  lookup_url?: string | null;
+}
+
+/** Nome de OLT (ponto de acesso) que o ERP usa nos clientes. */
+export interface ErpOltName {
+  name: string;
+  customers: number;
+  olt_id: string | null;
+}
+
+/** Conexão do cliente no ERP, consultada na hora (sem senhas). */
+export interface ErpConnection {
+  id: number | string | null;
+  pppoe: string | null;
+  mac: string | null;
+  serial: string | null;
+  olt_code: string | null;
+  slot: number | null;
+  pon: number | null;
+  ip: string | null;
+}
+
+export interface ErpLookup {
+  pppoe: string;
+  connections: ErpConnection[];
+  checked_at: string;
 }
 
 export interface Readings {
@@ -592,6 +624,13 @@ export interface Customer {
   cto_id?: string | null;
   cto_name?: string | null;
   cto_port?: number | null;
+  pppoe?: string | null;
+  /** Onde o ERP diz que o cliente está ligado. */
+  erp_olt?: string | null;
+  erp_slot?: number | null;
+  erp_pon?: number | null;
+  /** Cadastro do ERP diferente da posição coletada: outra OLT ou outra PON. */
+  erp_diff?: "olt" | "pon" | null;
 }
 
 export interface ImportResult {

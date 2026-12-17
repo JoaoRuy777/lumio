@@ -312,3 +312,131 @@ async def test_grava_a_porta_da_cto_que_vem_do_erp(client, net, pool, erp, synce
     erp.conexoes[1].update(splitter_name="C002", splitter_port=2)
     got = await sync()
     assert (got["Ana"], got["Bia"]) == (("C002", 2), ("C002", None))
+
+
+# ------------------------------------------------------------------ PPPoE, posição no ERP e consulta
+
+def test_pppoe_e_posicao_do_erp():
+    from lumio_worker.erp_sync import parse_index
+    assert [parse_index(v) for v in (0, "0", 15, " 7 ", None, "", "x", 128, -1)] == [0, 0, 15, 7, None, None, None, None, None]
+    b = build_customers([
+        conexao("HWTC00000001", "Ana", 1, authentication_access_point_name="OLT - HW - CENTRO - 01", slot_olt=2, port_olt=0),
+        conexao("HWTC00000002", "Bia", 2, username=" ", slot_olt=None, port_olt=None),
+    ])
+    ana, bia = b.customers["HWTC00000001"], b.customers["HWTC00000002"]
+    assert (ana["pppoe"], ana["erp_olt"], ana["erp_slot"], ana["erp_pon"]) == ("pppoe1", "OLT - HW - CENTRO - 01", 2, 0)
+    assert (bia["pppoe"], bia["erp_olt"], bia["erp_slot"], bia["erp_pon"]) == (None, None, None, None)
+    assert b.with_pppoe == 1
+
+
+@needs_db
+async def test_pppoe_e_cadastro_diferente_da_rede(client, net, pool, erp, syncer):
+    h = net["headers"]
+    onus = await serials(client, net)
+    a, b, c = onus[("0/1/0", 0)], onus[("0/1/1", 3)], onus[("0/1/1", 4)]
+    await pool.execute("INSERT INTO olts (tenant_id, name) SELECT id, 'olt-outra' FROM tenants")
+    await client.put("/api/erp-integration", headers=h, json=CREDS)
+    erp.conexoes = [
+        conexao(a["serial"], "Ana", 201, authentication_access_point_name="olt-2", slot_olt=1, port_olt=3),   # outra PON
+        conexao(b["serial"], "Bia", 202, authentication_access_point_name="OLT - CENTRO - 01", slot_olt=1, port_olt=1),
+        conexao(c["serial"], "Caio", 203, authentication_access_point_name="OLT-OUTRA", slot_olt=1, port_olt=1),  # outra OLT
+        conexao("HWTCAAAA0009", "Duda", 204, authentication_access_point_name="olt-2", slot_olt=9, port_olt=9),  # sem ONU
+    ]
+    assert await syncer.run_once() == 1
+    assert (await client.get("/api/erp-integration", headers=h)).json()["stats"]["with_pppoe"] == 4
+
+    async def diffs():
+        items = (await get(client, net, "/customers", limit=50))["items"]
+        return {x["name"]: x["erp_diff"] for x in items}
+
+    # Bia: o nome da OLT no ERP não bate com nenhuma OLT da Lumio, então não dá para comparar
+    assert await diffs() == {"Ana": "pon", "Bia": None, "Caio": "olt", "Duda": None}
+    [ana] = (await get(client, net, "/customers", q="pppoe201"))["items"]           # busca pelo PPPoE
+    assert (ana["pppoe"], ana["erp_olt"], ana["erp_slot"], ana["erp_pon"]) == ("pppoe201", "olt-2", 1, 3)
+    only = await get(client, net, "/customers", erp_diff="true")
+    assert sorted(x["name"] for x in only["items"]) == ["Ana", "Caio"] and only["total"] == 2
+
+    names = {n["name"]: n for n in (await client.get("/api/erp-integration/olt-names", headers=h)).json()}
+    assert names["olt-2"]["olt_id"] == net["olt_id"] and names["olt-2"]["customers"] == 2
+    assert names["OLT - CENTRO - 01"]["olt_id"] is None
+
+    # olt-2 ganha o nome do ERP: Bia passa a ser comparada (e está certa); "olt-2" não vale mais para Ana
+    resp = await client.patch(f"/api/olts/{net['olt_id']}", headers=h, json={"erp_name": " OLT - CENTRO - 01 "})
+    assert resp.status_code == 200 and resp.json()["olt"]["erp_name"] == "OLT - CENTRO - 01"
+    assert await diffs() == {"Ana": None, "Bia": None, "Caio": "olt", "Duda": None}
+    erp.conexoes[0]["authentication_access_point_name"] = "OLT - centro - 01"   # maiúsculas não importam
+    await pool.execute("UPDATE tenants SET erp_sync_tried_at = now() - interval '61 minutes'")
+    await syncer.run_once()
+    assert (await diffs())["Ana"] == "pon"
+    resp = await client.patch(f"/api/olts/{net['olt_id']}", headers=h, json={"erp_name": ""})
+    assert resp.json()["olt"]["erp_name"] is None
+
+    # CSV não mexe nos campos do ERP
+    await client.post("/api/customers/import", headers=h, json={"csv": f"serial;telefone\n{a['serial']};(14) 9999-0000\n"})
+    assert (await pool.fetchval("SELECT pppoe FROM customers WHERE onu_serial = $1", a["serial"])) == "pppoe201"
+
+
+class FakeLookup:
+    def __init__(self):
+        self.requests: list[httpx.Request] = []
+        self.status = 200
+        self.found = [{"id": 53924, "user": "pppoe301", "password": "SENHA-PPPOE", "mac": "48:8f:5a:55:51:31",
+                       "wifi_name": "CASA", "wifi_password": "SENHA-WIFI", "authentication_access_point_id": 532,
+                       "ponto_acesso_code": "OLT_MCY", "slot_olt": 2, "port_olt": 7, "authentication_ip": None,
+                       "equipment_user": "admin", "equipment_password": "SENHA-ONU", "equipment_port": "80",
+                       "equipment_serial_number": "FHTT09625974"}]
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.status != 200:
+            return httpx.Response(self.status, json={"success": "Acesso negado"})
+        return httpx.Response(200, json={"success": "Dados processados com sucesso", "conexoes": self.found})
+
+
+@needs_db
+async def test_consulta_a_conexao_no_erp_sem_senhas(app, client, net, pool, erp, syncer):
+    h = net["headers"]
+    fake = FakeLookup()
+    app.state.erp_transport = httpx.MockTransport(fake.handler)
+    await client.put("/api/erp-integration", headers=h, json=CREDS)
+    erp.conexoes = [conexao("HWTC00000001", "Ana", 301)]
+    await syncer.run_once()
+    await client.post("/api/customers/import", headers=h, json={"csv": "serial;nome\nHWTCCSV00001;Do CSV\n"})
+    ids = {x["name"]: x["id"] for x in (await get(client, net, "/customers"))["items"]}
+
+    resp = await client.get(f"/api/erp-integration/lookup/{ids['Ana']}", headers=h)
+    assert resp.status_code == 409 and "não está configurada" in resp.json()["detail"]
+
+    lookup_url = "https://erp.provedor.test/conexoes.php"
+    cfg = (await client.put("/api/erp-integration", headers=h, json={**CREDS, "lookup_url": lookup_url})).json()
+    assert cfg["lookup_url"] == lookup_url
+    cfg = (await client.put("/api/erp-integration", headers=h, json={"url": URL, "username": "lumio"})).json()
+    assert cfg["lookup_url"] == lookup_url                                       # sem lookup_url: mantém
+
+    resp = await client.get(f"/api/erp-integration/lookup/{ids['Ana']}", headers=h)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["pppoe"] == "pppoe301"
+    assert body["connections"] == [{"id": 53924, "pppoe": "pppoe301", "mac": "48:8f:5a:55:51:31",
+                                    "serial": "FHTT09625974", "olt_code": "OLT_MCY", "slot": 2, "pon": 7, "ip": None}]
+    for secret in ("SENHA-PPPOE", "SENHA-WIFI", "SENHA-ONU", "CASA", "admin"):
+        assert secret not in resp.text
+    req = fake.requests[-1]
+    assert (req.method, str(req.url)) == ("POST", lookup_url)
+    assert (req.headers["Usuario"], req.headers["Senha"], req.headers["Token"]) == ("lumio", "senha-do-erp", "token-do-erp")
+    import json as _json
+    assert _json.loads(req.content) == {"base": "PROD", "pppoe": "pppoe301"}
+    logged = await pool.fetchrow("SELECT action, details::text AS d FROM audit_log WHERE action = 'erp.lookup'")
+    assert logged and "SENHA" not in logged["d"]
+
+    fake.found = []
+    assert (await client.get(f"/api/erp-integration/lookup/{ids['Ana']}", headers=h)).json()["connections"] == []
+    fake.status = 401
+    resp = await client.get(f"/api/erp-integration/lookup/{ids['Ana']}", headers=h)
+    assert resp.status_code == 502 and "recusou" in resp.json()["detail"]
+    resp = await client.get(f"/api/erp-integration/lookup/{ids['Do CSV']}", headers=h)
+    assert resp.status_code == 409 and "PPPoE" in resp.json()["detail"]
+
+    # desligar a sincronização desliga a consulta
+    cfg = (await client.put("/api/erp-integration", headers=h, json={"url": ""})).json()
+    assert cfg["lookup_url"] is None

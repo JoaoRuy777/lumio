@@ -106,6 +106,7 @@ class OltCreate(SnmpAccess):
     community_write: str | None = Field(None, max_length=100)
     lat: float | None = Field(None, ge=-90, le=90, description="localização no mapa (opcional)")
     lon: float | None = Field(None, ge=-180, le=180)
+    erp_name: str | None = Field(None, max_length=200, description="nome desta OLT no ERP, se diferente do nome")
     # acesso à linha de comando (SSH/Telnet): a Lumio executa as migrações na OLT
     cli_protocol: Literal["ssh", "telnet"] = "ssh"
     cli_port: int | None = Field(None, ge=1, le=65535, description="vazio: 22 (SSH) ou 23 (Telnet)")
@@ -127,6 +128,7 @@ class OltUpdate(BaseModel):
     enabled: bool | None = None
     lat: float | None = Field(None, ge=-90, le=90)
     lon: float | None = Field(None, ge=-180, le=180)
+    erp_name: str | None = Field(None, max_length=200)                  # "" = apaga (compara pelo nome)
     cli_protocol: Literal["ssh", "telnet"] | None = None
     cli_port: int | None = Field(None, ge=1, le=65535)
     cli_user: str | None = Field(None, max_length=64)                   # "" = apaga o acesso CLI
@@ -167,6 +169,7 @@ class OltOut(BaseModel):
     active_alarms: int
     lat: float | None
     lon: float | None
+    erp_name: str | None = None  # nome da OLT no ERP (ponto de acesso); vazio: o ERP usa o mesmo nome
 
 
 class OltList(BaseModel):
