@@ -21,6 +21,7 @@ def test_valores_crus():
     assert _serial(b"FHTT1A2B3C4D") == "FHTT1A2B3C4D"
     assert _serial(b"FHTT" + bytes.fromhex("1A2B3C4D")) == "FHTT1A2B3C4D"
     assert down_cause(2) == "dying_gasp" and down_cause(0) is None and down_cause(99) == "codigo_99"
+    assert down_cause(b"V5R024C10S104") is None          # texto (versão da ONU) não derruba a coleta
 
 
 @pytest.fixture
@@ -47,6 +48,9 @@ async def test_identifica_e_le_a_fiberhome(mixed):
     assert all(s["serial"].startswith("FHTT") for s in status)
     for r in optical:
         assert r["rx_dbm"] == pytest.approx(real[(r["pon"], r["onu"])].rx, abs=0.01)
+    # CPU em centésimos de % (como a AN5516 real); temperatura não existe nessa MIB
+    health = mixed.sink.of("olt_health", olt="olt-1")[0]
+    assert health["cpu"] == pytest.approx(olt.cpu, abs=0.01) and health["temperature"] is None
     # a outra OLT do mesmo laboratório continua Huawei
     other = await probe(mixed.client, Target("127.0.0.1", mixed.network.olt("olt-2").port))
     assert other["vendor"] == "huawei"

@@ -27,12 +27,13 @@ FIBERHOME = (1, 3, 6, 1, 4, 1, 5875)
 OBJECT_ID_AN5516 = FIBERHOME + (800, 1001, 11)
 GPON = FIBERHOME + (800, 3)
 ONU_SERIAL = GPON + (10, 1, 1, 10)        # authOnuListMac / physAddress (texto, ex.: FHTT1A2B3C4D)
-ONU_STATUS = GPON + (10, 1, 1, 11)        # 1 online, 0 offline
-ONU_DOWN_CAUSE = GPON + (10, 1, 1, 12)    # último motivo de queda (códigos abaixo)
+ONU_STATUS = GPON + (10, 1, 1, 11)        # 1 online, 2 fora (a AN5516 real usa 2 e 3)
+ONU_VERSION = GPON + (10, 1, 1, 12)       # versão de software da ONU (texto)
+ONU_DOWN_CAUSE = GPON + (500, 1, 12)      # motivo da queda: só nas traps do laboratório
 ONU_RX_POWER = GPON + (9, 3, 3, 1, 6)     # 0,01 dBm (só ONUs online)
 ONU_TX_POWER = GPON + (9, 3, 3, 1, 7)
-CARD_CPU = GPON + (9, 8, 1, 1, 5)         # % por placa
-CARD_TEMP = GPON + (9, 8, 1, 1, 6)        # °C por placa
+CARD_CPU = GPON + (9, 8, 1, 1, 5)         # centésimos de % por placa
+CARD_MEM = GPON + (9, 8, 1, 1, 6)         # memória, centésimos de % (a AN5516 não informa temperatura aqui)
 MAIN_CARD = 1
 
 DOWN_CAUSE_CODE = {"los": 1, "dying_gasp": 2, "dying-gasp": 2, "losi": 3, "lofi": 4, "reset": 5, "rogue": 6}
@@ -56,16 +57,16 @@ def build_table(olt: Olt) -> dict[tuple[int, ...], object]:
         SYS_OBJECT_ID: v2c.ObjectIdentifier(OBJECT_ID_AN5516),
         SYS_UPTIME: uptime(olt),
         SYS_NAME: v2c.OctetString(olt.name),
-        CARD_CPU + (MAIN_CARD,): v2c.Integer32(round(olt.cpu)),
-        CARD_TEMP + (MAIN_CARD,): v2c.Integer32(round(olt.temperature)),
+        CARD_CPU + (MAIN_CARD,): v2c.Integer32(round(olt.cpu * 100)),
+        CARD_MEM + (MAIN_CARD,): v2c.Integer32(4250),
     }
     for k, pon in enumerate(olt.pons.values(), start=1):
         t[IF_DESCR + (k,)] = v2c.OctetString(f"PON {pon.name}")
         for onu in pon.onus.values():
             idx = (onu_index(pon.slot, pon.port, onu.onu_id),)
             t[ONU_SERIAL + idx] = v2c.OctetString(onu.serial)
-            t[ONU_STATUS + idx] = v2c.Integer(1 if onu.online else 0)
-            t[ONU_DOWN_CAUSE + idx] = v2c.Integer(DOWN_CAUSE_CODE.get(onu.last_down_cause or "", 0))
+            t[ONU_STATUS + idx] = v2c.Integer(1 if onu.online else 2)
+            t[ONU_VERSION + idx] = v2c.OctetString("RP2604")
             if onu.online:
                 t[ONU_RX_POWER + idx] = v2c.Integer32(round(onu.rx * 100))
                 t[ONU_TX_POWER + idx] = v2c.Integer32(round(onu.tx * 100))
@@ -75,11 +76,11 @@ def build_table(olt: Olt) -> dict[tuple[int, ...], object]:
 def trap_varbinds(olt: Olt, event: Event) -> list[tuple[tuple[int, ...], object]]:
     name = (SYS_NAME, v2c.OctetString(olt.name))
     if event.kind == "olt_cpu_high":
-        return [name, (CARD_CPU + (MAIN_CARD,), v2c.Integer32(round(olt.cpu)))]
+        return [name, (CARD_CPU + (MAIN_CARD,), v2c.Integer32(round(olt.cpu * 100)))]
     pon = olt.pon(event.pon)
     onu = event.detail.get("snapshot") or pon.onus[event.onu]
     idx = (onu_index(pon.slot, pon.port, onu.onu_id),)
-    binds = [name, (ONU_STATUS + idx, v2c.Integer(1 if onu.online else 0)), (ONU_SERIAL + idx, v2c.OctetString(onu.serial))]
+    binds = [name, (ONU_STATUS + idx, v2c.Integer(1 if onu.online else 2)), (ONU_SERIAL + idx, v2c.OctetString(onu.serial))]
     if event.kind == "onu_rx_low":
         binds.append((ONU_RX_POWER + idx, v2c.Integer32(round(onu.rx * 100))))
     if event.kind == "onu_offline":

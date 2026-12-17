@@ -3,9 +3,14 @@
 PON "slot/pon" (ex.: "1/1") e ONU a partir de 1, como na CLI da Fiberhome. O índice
 da ONU nas tabelas é slot * 2^25 + pon * 2^19 + onu * 2^8.
 
-As OIDs seguem os templates públicos de monitoramento da AN5516 e foram conferidas só
-com o simulador. CONFIRMAR com um snmpwalk de OLT real (1.3.6.1.4.1.5875) antes de
-produção, principalmente na AN6000 e nas traps (_LAB, ramo de laboratório).
+Conferido em 17/12/2026 com snmpwalk de AN5516-01/04/06 reais (firmware RP2200) da Way:
+- 10.1.1.10 serial em texto (HWTCbba129b6, FHTT9272ffa8), 10.1.1.11 estado: 1 online,
+  2 e 3 fora (a tabela não informa o motivo da queda: a coluna 12 é a versão de software
+  da ONU, não um código de causa);
+- 9.3.3.1.6/7 potência RX/TX em centésimos de dBm, só das ONUs online;
+- 9.8.1.1 placas: coluna 5 = CPU em centésimos de % (2655 = 26,55%); a coluna 6 é uso de
+  memória, também em centésimos de %, e não temperatura (a tabela não traz temperatura).
+Não conferido: AN6000 e as traps (_LAB, ramo de laboratório do simulador).
 """
 
 from __future__ import annotations
@@ -21,12 +26,11 @@ IF_DESCR = (1, 3, 6, 1, 2, 1, 2, 2, 1, 2)
 FIBERHOME = (1, 3, 6, 1, 4, 1, 5875)
 GPON = FIBERHOME + (800, 3)
 ONU_SERIAL = GPON + (10, 1, 1, 10)
-ONU_STATUS = GPON + (10, 1, 1, 11)        # 1 online, 0 offline
-ONU_DOWN_CAUSE = GPON + (10, 1, 1, 12)
+ONU_STATUS = GPON + (10, 1, 1, 11)        # 1 online; 2 e 3 fora
+ONU_DOWN_CAUSE = GPON + (500, 1, 12)      # motivo da queda: só nas traps do laboratório (_LAB)
 ONU_RX_POWER = GPON + (9, 3, 3, 1, 6)     # 0,01 dBm
 ONU_TX_POWER = GPON + (9, 3, 3, 1, 7)
-CARD_CPU = GPON + (9, 8, 1, 1, 5)
-CARD_TEMP = GPON + (9, 8, 1, 1, 6)
+CARD_CPU = GPON + (9, 8, 1, 1, 5)         # centésimos de %
 
 DOWN_CAUSES = {1: "los", 2: "dying_gasp", 3: "losi", 4: "lofi", 5: "reset", 6: "rogue"}
 
@@ -47,7 +51,10 @@ def onu_index(pon: str, onu: int) -> int:
 
 
 def down_cause(value) -> str | None:
-    code = int(value)
+    try:
+        code = int(value)
+    except (TypeError, ValueError):
+        return None
     return None if code <= 0 else DOWN_CAUSES.get(code, f"codigo_{code}")
 
 
@@ -65,6 +72,11 @@ def _serial(value) -> str:
 def _power(value) -> float | None:
     v = int(value)
     return None if v in (0, -8000, 2147483647) or v < -6000 else round(v / 100, 2)
+
+
+def _cpu(value) -> float:
+    """CPU da placa em centésimos de % (2655 -> 26.55)."""
+    return round(int(value) / 100, 2)
 
 
 class FiberhomeDriver:
@@ -85,16 +97,13 @@ class FiberhomeDriver:
     async def onu_status(self, client: SnmpClient, t: Target) -> list[OnuStatus]:
         status = await client.walk(t, ONU_STATUS)
         serials = await client.walk(t, ONU_SERIAL)
-        causes = await client.walk(t, ONU_DOWN_CAUSE) if any(int(v) != 1 for v in status.values()) else {}
         out = []
         for oid, value in status.items():
             (idx,) = oid[len(ONU_STATUS):]
             pon, onu = split_index(idx)
             sn = serials.get(ONU_SERIAL + (idx,))
             online = int(value) == 1
-            cause = causes.get(ONU_DOWN_CAUSE + (idx,))
-            out.append(OnuStatus(pon, onu, _serial(sn) if sn is not None else "", online,
-                                 None if online or cause is None else down_cause(cause)))
+            out.append(OnuStatus(pon, onu, _serial(sn) if sn is not None else "", online, None))
         return out
 
     async def onu_optical(self, client: SnmpClient, t: Target) -> list[OnuOptical]:
@@ -110,10 +119,8 @@ class FiberhomeDriver:
 
     async def health(self, client: SnmpClient, t: Target) -> OltHealth:
         cpu = await client.walk(t, CARD_CPU)
-        temp = await client.walk(t, CARD_TEMP)
         up = await client.get(t, SYS_UPTIME)
-        return OltHealth(cpu=max((float(v) for v in cpu.values()), default=None),
-                         temperature=max((float(v) for v in temp.values()), default=None),
+        return OltHealth(cpu=max((_cpu(v) for v in cpu.values()), default=None), temperature=None,
                          uptime_s=int(up[SYS_UPTIME]) / 100)
 
     def parse_trap(self, trap_oid: Oid, binds: dict[Oid, object]) -> TrapEvent | None:
@@ -129,7 +136,7 @@ class FiberhomeDriver:
             elif oid[: len(ONU_RX_POWER)] == ONU_RX_POWER:
                 ev.rx_dbm = _power(value)
             elif oid[: len(CARD_CPU)] == CARD_CPU:
-                ev.cpu = float(value)
+                ev.cpu = _cpu(value)
             elif oid[: len(ONU_DOWN_CAUSE)] == ONU_DOWN_CAUSE:
                 ev.cause = down_cause(value)
         return ev
