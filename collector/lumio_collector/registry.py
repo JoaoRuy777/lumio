@@ -1,10 +1,17 @@
 """Lista de OLTs vinda da API (sprint 3): o coletor consulta o cadastro a cada
-30 s e liga, desliga ou reinicia a coleta das OLTs que mudaram."""
+30 s e liga, desliga ou reinicia a coleta das OLTs que mudaram.
+
+Com muitas OLTs, um processo só não dá conta (o SNMP do pysnmp gasta CPU): rodam
+vários coletores, cada um com uma fatia (shard "i/n"). Cada OLT vai para a fatia dada
+pelo seu id (crc32 do id, módulo n): todos os coletores fazem a mesma conta, então cada
+OLT fica com exatamente um deles, e a fatia de uma OLT não muda quando outras entram,
+saem ou são pausadas."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import zlib
 
 import httpx
 
@@ -14,6 +21,22 @@ from .snmp import SnmpClient
 from .traps import TrapReceiver
 
 log = logging.getLogger("lumio_collector.registry")
+
+
+def parse_shard(raw: str | None) -> tuple[int, int]:
+    """"2/4" -> (2, 4); vazio -> (1, 1) (um coletor só, com todas as OLTs)."""
+    if not raw:
+        return 1, 1
+    i, _, n = raw.partition("/")
+    index, total = int(i), int(n)
+    if not 1 <= index <= total:
+        raise ValueError(f"shard inválido: {raw} (use i/n, com 1 <= i <= n)")
+    return index, total
+
+
+def my_share(configs: list["OltConfig"], shard: tuple[int, int]) -> list["OltConfig"]:
+    index, total = shard
+    return [c for c in configs if zlib.crc32(str(c.olt_id).encode()) % total == index - 1]
 
 
 def config_from_api(item: dict) -> OltConfig:
@@ -27,7 +50,7 @@ def config_from_api(item: dict) -> OltConfig:
 
 class ApiRegistry:
     def __init__(self, api_url: str, token: str, client: SnmpClient, sink: Sink, receiver: TrapReceiver | None = None,
-                 interval: float = 30.0, http: httpx.AsyncClient | None = None):
+                 interval: float = 30.0, http: httpx.AsyncClient | None = None, shard: tuple[int, int] = (1, 1)):
         self.url = api_url.rstrip("/") + "/api/internal/collector/olts"
         self.token = token
         self.client = client
@@ -36,6 +59,7 @@ class ApiRegistry:
         self.interval = interval
         self.http = http or httpx.AsyncClient(timeout=10)
         self.workers: dict[str, OltWorker] = {}
+        self.shard = shard
 
     async def fetch(self) -> list[OltConfig]:
         resp = await self.http.get(self.url, headers={"X-Service-Token": self.token})
@@ -43,7 +67,7 @@ class ApiRegistry:
         return [config_from_api(item) for item in resp.json()]
 
     async def apply(self, configs: list[OltConfig]) -> None:
-        wanted = {c.olt_id: c for c in configs}
+        wanted = {c.olt_id: c for c in my_share(configs, self.shard)}
         for olt_id in list(self.workers):
             w = self.workers[olt_id]
             new = wanted.get(olt_id)
@@ -60,7 +84,9 @@ class ApiRegistry:
                 w.start()
                 log.info("coletando %s (%s:%s)", cfg.name, cfg.host, cfg.port)
         if self.receiver:
-            self.receiver.set_workers(list(self.workers.values()))
+            # traps de qualquer OLT chegam aqui: as das outras fatias vão para a fila do mesmo jeito
+            others = [OltWorker(c, self.client, self.sink) for c in configs if c.olt_id not in wanted]
+            self.receiver.set_workers(list(self.workers.values()) + others)
 
     async def sync_once(self) -> bool:
         try:

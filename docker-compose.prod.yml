@@ -12,6 +12,18 @@
 x-restart: &restart
   restart: unless-stopped
 
+# Coletores extras: cada um coleta uma fatia das OLTs (LUMIO_COLLECTOR_SHARD "i/n").
+# O coletor 1 (serviço collector) também recebe as traps e executa comandos e o ACS.
+# Para mudar o número de coletores, ajuste n em todos e acrescente/remova serviços.
+x-collector-shard: &collector-shard
+  image: lumio-collector
+  pull_policy: never
+  command: ["run-api", "--api-url", "http://api:8000"]
+  restart: unless-stopped
+  depends_on:
+    redis: { condition: service_healthy }
+    api: { condition: service_healthy }
+
 services:
   postgres:
     <<: *restart
@@ -44,12 +56,49 @@ services:
 
   collector:
     <<: *restart
+    image: lumio-collector
     environment:
       LUMIO_SERVICE_TOKEN: ${LUMIO_SERVICE_TOKEN:?}
+      LUMIO_COLLECTOR_SHARD: "1/6"
     # sem o simulador (perfil demo), o coletor depende só da fila e da API
     depends_on: !override
       redis: { condition: service_healthy }
       api: { condition: service_healthy }
+
+  collector-2:
+    <<: *collector-shard
+    environment:
+      LUMIO_SERVICE_TOKEN: ${LUMIO_SERVICE_TOKEN:?}
+      REDIS_URL: redis://redis:6379/0
+      LUMIO_COLLECTOR_SHARD: "2/6"
+
+  collector-3:
+    <<: *collector-shard
+    environment:
+      LUMIO_SERVICE_TOKEN: ${LUMIO_SERVICE_TOKEN:?}
+      REDIS_URL: redis://redis:6379/0
+      LUMIO_COLLECTOR_SHARD: "3/6"
+
+  collector-4:
+    <<: *collector-shard
+    environment:
+      LUMIO_SERVICE_TOKEN: ${LUMIO_SERVICE_TOKEN:?}
+      REDIS_URL: redis://redis:6379/0
+      LUMIO_COLLECTOR_SHARD: "4/6"
+
+  collector-5:
+    <<: *collector-shard
+    environment:
+      LUMIO_SERVICE_TOKEN: ${LUMIO_SERVICE_TOKEN:?}
+      REDIS_URL: redis://redis:6379/0
+      LUMIO_COLLECTOR_SHARD: "5/6"
+
+  collector-6:
+    <<: *collector-shard
+    environment:
+      LUMIO_SERVICE_TOKEN: ${LUMIO_SERVICE_TOKEN:?}
+      REDIS_URL: redis://redis:6379/0
+      LUMIO_COLLECTOR_SHARD: "6/6"
 
   worker:
     <<: *restart

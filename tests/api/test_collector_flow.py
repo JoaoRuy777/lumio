@@ -146,3 +146,24 @@ async def test_onu_ja_offline_no_cadastro_gera_alarme_na_primeira_coleta(app, cl
     finally:
         await registry.close()
         await sink.redis.aclose()
+
+
+def test_fatias_dos_coletores():
+    import pytest as _pytest
+    from lumio_collector.poller import OltConfig
+    from lumio_collector.registry import my_share, parse_shard
+
+    assert parse_shard(None) == (1, 1) and parse_shard("2/4") == (2, 4)
+    with _pytest.raises(ValueError):
+        parse_shard("5/4")
+    import uuid
+    configs = [OltConfig(name=f"olt-{i}", host="10.0.0.1", olt_id=str(uuid.uuid4())) for i in range(60)]
+    shares = [my_share(configs, (i, 6)) for i in range(1, 7)]
+    names = [c.name for share in shares for c in share]
+    assert sorted(names) == sorted(c.name for c in configs)          # cada OLT em exatamente uma fatia
+    assert all(share for share in shares)
+    assert my_share(configs, (1, 1)) == configs
+    # tirar OLTs da lista (pausar, apagar) não muda a fatia das outras
+    owner = {c.name: i for i, share in enumerate(shares) for c in share}
+    fewer = configs[::2]
+    assert all(owner[c.name] == i for i in range(6) for c in my_share(fewer, (i + 1, 6)))

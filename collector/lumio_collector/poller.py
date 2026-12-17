@@ -64,7 +64,9 @@ class OltWorker:
         self.driver: Driver | None = DRIVERS.get(cfg.vendor) if cfg.vendor else None
         self.sys_name: str | None = None
         self.reachable: bool | None = None
-        self.lock = asyncio.Lock()
+        # uma trava por tipo de leitura: a óptica da Huawei pode levar minutos (a OLT pergunta
+        # a cada ONU) e não pode segurar a de estado, que é a que mostra as quedas
+        self.locks: dict[str, asyncio.Lock] = {}
         self.tasks: list[asyncio.Task] = []
 
     # ------------------------------------------------------------- envio
@@ -120,7 +122,7 @@ class OltWorker:
         await self.emit("onu_optical", took_ms=round((time.perf_counter() - t0) * 1000), onus=[asdict(r) for r in readings])
 
     async def run_once(self, job) -> None:
-        async with self.lock:
+        async with self.locks.setdefault(getattr(job, "__name__", "job"), asyncio.Lock()):
             try:
                 await job()
             except SnmpError as e:
