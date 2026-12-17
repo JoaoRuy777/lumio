@@ -135,12 +135,23 @@ class Batch:
     no_coords: int = 0
     with_cto: int = 0                 # com splitter_name (nome da CTO) no ERP
     with_pppoe: int = 0
+    issues: list[dict] = field(default_factory=list)   # conexões que ficaram de fora (vão para erp_issues)
+
+
+def _issue(kind: str, c: dict, detail: str | None = None) -> dict:
+    return {
+        "kind": kind, "code": _text(c.get("contract_id"), 60), "name": _text(c.get("nome")),
+        "serial": _text(c.get("equipment_serial_number"), 60), "city": _text(c.get("city")),
+        "district": _text(c.get("neighborhood")), "cto": _text(c.get("splitter_name"), 60),
+        "cto_port": parse_port(c.get("splitter_port")), "detail": detail,
+    }
 
 
 def build_customers(conexoes: list[dict]) -> Batch:
     """Conexões do ERP -> um cliente por serial."""
     b = Batch(fetched=len(conexoes))
     rank: dict[str, tuple] = {}
+    seen: dict[str, list[dict]] = {}          # serial -> conexões com ele (para listar os repetidos)
     for c in conexoes:
         if not isinstance(c, dict):
             b.no_serial += 1
@@ -152,7 +163,11 @@ def build_customers(conexoes: list[dict]) -> Batch:
         name = _text(c.get("nome"))
         if not serial or not name:
             b.no_serial += 1
+            raw = _text(c.get("equipment_serial_number"))
+            b.issues.append(_issue("no_serial", c, "sem nome do cliente" if serial
+                                   else f"serial inválido ({raw})" if raw else "sem serial da ONU"))
             continue
+        seen.setdefault(serial, []).append(c)
         key = (str(c.get("v_status") or "").strip().lower() == "normal", str(c.get("modified") or c.get("created") or ""))
         if serial in rank:
             b.duplicates += 1
@@ -176,6 +191,14 @@ def build_customers(conexoes: list[dict]) -> Batch:
             "erp_slot": parse_index(c.get("slot_olt")),
             "erp_pon": parse_index(c.get("port_olt")),
         }
+    for serial, conns in seen.items():
+        if len(conns) < 2:
+            continue
+        kept = b.customers[serial]["code"]
+        for c in conns:
+            if _text(c.get("contract_id"), 60) != kept or kept is None:
+                b.issues.append(_issue("duplicate_serial", c, f"o serial {serial} ficou com o contrato {kept or '?'}"
+                                       f" ({len(conns)} contratos com ele)"))
     b.no_coords = sum(1 for x in b.customers.values() if x["lat"] is None)
     b.with_cto = sum(1 for x in b.customers.values() if x["cto"])
     b.with_pppoe = sum(1 for x in b.customers.values() if x["pppoe"])
@@ -194,7 +217,7 @@ WITH resolved AS (
     SELECT cto_id, cto_port FROM resolved WHERE cto_id IS NOT NULL AND cto_port IS NOT NULL
     GROUP BY 1, 2 HAVING count(*) > 1
 )
-UPDATE erp_stage s SET cto_id = r.cto_id,
+UPDATE erp_stage s SET cto_id = r.cto_id, erp_port = r.cto_port,
     cto_port = CASE WHEN r.cto_id IS NULL OR EXISTS (
                         SELECT 1 FROM dup d WHERE d.cto_id = r.cto_id AND d.cto_port = r.cto_port)
                     THEN NULL ELSE r.cto_port END
@@ -273,6 +296,32 @@ SELECT count(*) FILTER (WHERE created) AS created, count(*) FILTER (WHERE NOT cr
 """
 
 
+ISSUE_COLUMNS = ("tenant_id", "kind", "code", "name", "serial", "city", "district", "cto", "cto_port", "detail",
+                 "seen_at")
+
+# Do que já foi gravado: CTO do ERP que não existe na Lumio e porta disputada por duas conexões.
+STAGE_ISSUES_SQL = """
+INSERT INTO erp_issues (tenant_id, kind, code, name, serial, city, district, cto, cto_port, detail, seen_at)
+SELECT $1::uuid, 'cto_unknown', code, name, serial, city, district, cto, erp_port,
+       'a CTO ' || cto || ' não está cadastrada na Lumio', $2::timestamptz
+FROM erp_stage WHERE cto IS NOT NULL AND cto_id IS NULL
+UNION ALL
+SELECT $1::uuid, 'port_conflict', code, name, serial, city, district, cto, erp_port,
+       'outra conexão do ERP usa a mesma porta ' || erp_port || ' da CTO ' || cto, $2::timestamptz
+FROM erp_stage WHERE cto_id IS NOT NULL AND erp_port IS NOT NULL AND cto_port IS NULL
+"""
+
+
+async def save_issues(conn: asyncpg.Connection, tenant_id, batch: Batch, now: datetime) -> None:
+    """Troca a lista de problemas do cadastro pela desta sincronização (mesma transação)."""
+    await conn.execute("DELETE FROM erp_issues WHERE tenant_id = $1", tenant_id)
+    if batch.issues:
+        await conn.copy_records_to_table(
+            "erp_issues", columns=ISSUE_COLUMNS,
+            records=[(tenant_id, *(i[k] for k in ISSUE_COLUMNS[1:-1]), now) for i in batch.issues])
+    await conn.execute(STAGE_ISSUES_SQL, tenant_id, now)
+
+
 async def apply(pool: asyncpg.Pool, tenant_id, batch: Batch, now: datetime | None = None) -> dict:
     """Grava os clientes do ERP numa transação e devolve os números da sincronização."""
     now = now or datetime.now(timezone.utc)
@@ -286,7 +335,8 @@ async def apply(pool: asyncpg.Pool, tenant_id, batch: Batch, now: datetime | Non
         await conn.execute(
             "CREATE TEMP TABLE erp_stage (serial text PRIMARY KEY, code text, name text, address text, "
             "district text, city text, lat double precision, lon double precision, cto text, cto_port integer, "
-            "pppoe text, erp_olt text, erp_slot integer, erp_pon integer, cto_id uuid) ON COMMIT DROP")
+            "pppoe text, erp_olt text, erp_slot integer, erp_pon integer, cto_id uuid, erp_port integer) "
+            "ON COMMIT DROP")
         await conn.copy_records_to_table(
             "erp_stage", columns=COLUMNS,
             records=[tuple(c[k] for k in COLUMNS) for c in batch.customers.values()])
@@ -304,6 +354,7 @@ async def apply(pool: asyncpg.Pool, tenant_id, batch: Batch, now: datetime | Non
             "SELECT count(*) FROM customers c WHERE c.tenant_id = $1 AND c.source = 'erp' "
             "AND NOT EXISTS (SELECT 1 FROM onus n WHERE n.tenant_id = c.tenant_id AND n.serial = c.onu_serial)",
             tenant_id)
+        await save_issues(conn, tenant_id, batch, now)
     return {
         "fetched": batch.fetched, "customers": len(batch.customers),
         "created": counts["created"], "updated": counts["updated"], "moved": moved, "removed": removed,
@@ -370,6 +421,10 @@ class ErpSync:
             return None
         await self.pool.execute(
             "UPDATE tenants SET erp_sync_at = now(), erp_sync_error = NULL, erp_sync_stats = $2 WHERE id = $1",
+            t["id"], json.dumps(stats))
+        # histórico, para a evolução da base na Gestão
+        await self.pool.execute(
+            "INSERT INTO erp_sync_log (tenant_id, synced_at, stats) VALUES ($1, now(), $2) ON CONFLICT DO NOTHING",
             t["id"], json.dumps(stats))
         log.info("ERP de %s sincronizado: %s", t["name"], stats)
         return stats

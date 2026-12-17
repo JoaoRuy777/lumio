@@ -32,6 +32,7 @@ const PonPage = lazy(() => import("./pages/PonPage").then((m) => ({ default: m.P
 const OltsPage = lazy(() => import("./pages/OltsPage").then((m) => ({ default: m.OltsPage })));
 const OnusPage = lazy(() => import("./pages/OnusPage").then((m) => ({ default: m.OnusPage })));
 const NotificationsPage = lazy(() => import("./pages/NotificationsPage").then((m) => ({ default: m.NotificationsPage })));
+const ManagementPage = lazy(() => import("./pages/ManagementPage").then((m) => ({ default: m.ManagementPage })));
 const ReportsPage = lazy(() => import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage })));
 const CustomersPage = lazy(() => import("./pages/CustomersPage").then((m) => ({ default: m.CustomersPage })));
 const CtoPage = lazy(() => import("./pages/CtoPage").then((m) => ({ default: m.CtoPage })));
@@ -121,6 +122,7 @@ export function AppRoutes({ onLogout }: { onLogout: () => void }) {
         <Route path="alarms" element={<AlarmsPage />} />
         <Route path="alarms/:id" element={<MeGate>{(me) => <AlarmPage me={me} />}</MeGate>} />
         <Route path="reports" element={<ReportsPage />} />
+        <Route path="gestao" element={<ManagementPage />} />
         <Route path="sinal-piorando" element={<SignalTrendPage />} />
         <Route path="mensagens" element={<MeGate>{(me) => <MessagesPage me={me} />}</MeGate>} />
         <Route path="notifications" element={<MeGate>{(me) => <NotificationsPage me={me} />}</MeGate>} />
@@ -180,6 +182,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
   {
     title: "Gestão",
     items: [
+      { to: "/gestao", label: "Indicadores", icon: "chart" },
       { to: "/notifications", label: "Notificações", icon: "notifications" },
       { to: "/mensagens", label: "Ativo", icon: "whatsapp" },
       { to: "/users", label: "Usuários", icon: "users" },

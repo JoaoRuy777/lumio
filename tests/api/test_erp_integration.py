@@ -89,6 +89,13 @@ def test_monta_clientes_sem_cancelados_e_sem_serial_repetido():
     assert c["HWTC00000001"]["address"] == "Rua das Palmeiras, 120"
     assert (c["HWTC00000008"]["lat"], c["HWTC00000008"]["lon"]) == (None, None)
     assert c["HWTC00000009"]["address"] is None
+    # o que ficou de fora vira lista (para o relatório de cadastro)
+    issues = sorted((i["kind"], i["code"], i["detail"]) for i in b.issues)
+    assert issues == [
+        ("duplicate_serial", "4", "o serial HWTC00000004 ficou com o contrato 5 (2 contratos com ele)"),
+        ("duplicate_serial", "6", "o serial HWTC00000006 ficou com o contrato 7 (2 contratos com ele)"),
+        ("no_serial", "3", "sem serial da ONU"),
+    ]
 
 
 # ------------------------------------------------------------------ painel + sincronização

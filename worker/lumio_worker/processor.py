@@ -215,14 +215,17 @@ class Processor:
     # ------------------------------------------------------------ alarmes
 
     async def open_alarm(self, ctx: Ctx, ref: AlarmRef, *, pon_id: UUID | None = None, onu_id: UUID | None = None,
-                         parent_id: UUID | None = None, details: dict | None = None) -> UUID:
-        """Abre o alarme ou, se já houver um aberto com a mesma chave, só conta mais uma ocorrência."""
+                         parent_id: UUID | None = None, details: dict | None = None, baseline: bool = False) -> UUID:
+        """Abre o alarme ou, se já houver um aberto com a mesma chave, só conta mais uma ocorrência.
+
+        baseline: a falha já existia quando a Lumio leu a ONU pela primeira vez (não é queda).
+        """
         row = await ctx.conn.fetchrow(
             """
             INSERT INTO alarms (tenant_id, olt_id, pon_id, onu_id, kind, severity, dedup_key, source,
-                                parent_id, details, event_ts, latency_ms, first_seen_at, last_seen_at)
+                                parent_id, details, event_ts, latency_ms, first_seen_at, last_seen_at, baseline)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11,
-                    extract(epoch FROM clock_timestamp() - $11) * 1000, $11, $11)
+                    extract(epoch FROM clock_timestamp() - $11) * 1000, $11, $11, $12)
             ON CONFLICT (tenant_id, dedup_key) WHERE status <> 'cleared' DO UPDATE SET
                 occurrences = alarms.occurrences + 1,
                 last_seen_at = greatest(alarms.last_seen_at, EXCLUDED.last_seen_at),
@@ -230,7 +233,7 @@ class Processor:
             RETURNING id, (xmax = 0) AS inserted, latency_ms
             """,
             ctx.tenant_id, ctx.olt_id, pon_id, onu_id, ref.kind, ref.severity, ref.dedup_key, ctx.source,
-            parent_id, json.dumps(details or {}), ctx.ts,
+            parent_id, json.dumps(details or {}), ctx.ts, baseline,
         )
         if row["inserted"]:
             self.alarms_opened += 1
@@ -319,11 +322,12 @@ class Processor:
             ctx.tenant_id, ref.dedup_key,
         )
 
-    async def _onu_went_offline(self, ctx: Ctx, pon_id: UUID, onu_id: UUID, details: dict) -> None:
+    async def _onu_went_offline(self, ctx: Ctx, pon_id: UUID, onu_id: UUID, details: dict,
+                                baseline: bool = False) -> None:
         fiber = AlarmRef("pon_fiber_cut", pon_id)
         parent = await self._open_alarm_id(ctx, fiber)
         await self.open_alarm(ctx, AlarmRef("onu_offline", onu_id), pon_id=pon_id, onu_id=onu_id,
-                              parent_id=parent, details=details)
+                              parent_id=parent, details=details, baseline=baseline)
         if parent:
             return
         total, offline, recent = await ctx.conn.fetchrow(
@@ -333,7 +337,9 @@ class Processor:
             pon_id, ctx.ts - timedelta(seconds=rules.FIBER_CUT_WINDOW_S),
         )
         if rules.is_fiber_cut(total, offline, recent):
-            parent = await self.open_alarm(ctx, fiber, pon_id=pon_id, details={"onus_offline": offline})
+            # PON inteira offline já na primeira leitura: não é rompimento novo
+            parent = await self.open_alarm(ctx, fiber, pon_id=pon_id, details={"onus_offline": offline},
+                                           baseline=baseline)
             # os alarmes das ONUs da PON viram filhos do rompimento
             await ctx.conn.execute(
                 "UPDATE alarms SET parent_id = $1 WHERE pon_id = $2 AND kind = 'onu_offline' "
@@ -448,8 +454,9 @@ class Processor:
         for row in sorted(changed, key=lambda x: order[x["id"]]):
             pon_id, serial, cause = pons[row["id"]]
             if row["prev"] is not False and not row["online"]:
-                # caiu sem trap (ou é a primeira leitura e já estava offline)
-                await self._onu_went_offline(ctx, pon_id, row["id"], {"serial": serial, "cause": cause})
+                # caiu sem trap (ou é a primeira leitura e já estava offline: baseline)
+                await self._onu_went_offline(ctx, pon_id, row["id"], {"serial": serial, "cause": cause},
+                                             baseline=row["prev"] is None)
             elif row["prev"] is False and row["online"]:
                 await self._onu_came_online(ctx, pon_id, row["id"])
         await self._clear_quiet(ctx)

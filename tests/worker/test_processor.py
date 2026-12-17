@@ -205,3 +205,24 @@ async def test_retencao_apaga_so_leituras_antigas(processor, pool):
     assert await pool.fetchval("SELECT count(*) FROM optical_readings") == 1
     assert await pool.fetchval("SELECT min(ts) > now() - interval '1 day' FROM optical_readings")
     assert await prune_readings(pool, 31) == {"optical_readings": 0, "olt_health_readings": 0}
+
+
+async def test_onu_ja_offline_na_primeira_leitura_e_baseline(processor, pool):
+    """ONU que a Lumio já encontra offline não é queda: o alarme sai marcado como baseline.
+    Se volta e cai de novo, aí é queda de verdade."""
+    estado = onus() + onus("0/1/1", online=False)            # PON 0/1/1 inteira já fora no cadastro
+    estado[2]["online"] = False
+    await processor.handle(rec("onu_status", onus=estado))
+    offline = await alarms(pool, kind="onu_offline")
+    assert len(offline) == 9 and all(a["baseline"] for a in offline)
+    [cut] = await alarms(pool, kind="pon_fiber_cut")
+    assert cut["baseline"]
+
+    estado[2]["online"] = True
+    await processor.handle(rec("onu_status", onus=estado))
+    estado[2]["online"] = False
+    await processor.handle(rec("onu_status", onus=estado))
+    onu2 = await pool.fetchval("SELECT n.id FROM onus n JOIN pon_ports p ON p.id = n.pon_id "
+                               "WHERE p.name = '0/1/0' AND n.onu_index = 2")
+    historico = await alarms(pool, kind="onu_offline", onu_id=onu2)
+    assert [(a["status"], a["baseline"]) for a in historico] == [("cleared", True), ("active", False)]

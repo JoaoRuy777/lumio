@@ -70,6 +70,15 @@ simulador ──SNMP/traps──▶ coletor ──Redis Stream──▶ worker �
   **viabilidade** (clique no mapa ou busca de endereço pelo OpenStreetMap) diz qual
   CTO tem porta livre dentro do alcance do drop. CTOs fictícias em
   `docs/demo/ctos-marilia.csv`.
+- **Gestão** (Gestão → Indicadores, `/gestao`): a tela da diretoria, por período (este mês,
+  mês passado, 7/30 dias ou datas). **Rede**: disponibilidade dos clientes, clientes afetados por
+  dia e por cidade, rompimentos e as CTOs com mais afetados. **Base e capacidade**: evolução da base
+  (pelas sincronizações do ERP), ocupação das CTOs e PONs perto do limite. **Prevenção**: sinal
+  baixo, sinal piorando, quedas repetidas e instabilidade. **Cadastro**: o que está errado na base
+  do ERP (sem serial, serial repetido, ONU em duas OLTs, sem CTO, sem porta, CTO que não existe,
+  OLT/PON divergente, ONU offline desde o início, sem localização), com lista, busca e CSV para a
+  equipe corrigir. **PDF executivo** de 3 páginas. ONU que já estava offline quando a Lumio a leu
+  pela primeira vez fica marcada como *baseline* (`alarms.baseline`): não conta como queda.
 - **Modo TV do NOC** (`/tv`): tela de parede com números grandes, fila de
   chamados com cronômetro (vermelho se ninguém assumir em 15 min) e o mapa.
 - **Sinal piorando** (manutenção preventiva): regressão linear da potência nas
@@ -302,6 +311,8 @@ Documentação interativa em http://localhost:8000/api/docs. Principais rotas:
 | `/api/notification-channels` | canais (CRUD; criar e remover exigem admin); `POST …/{id}/test`, `GET …/{id}/deliveries`, `POST …/{id}/rotate-secret` |
 | `GET /api/reports/availability` | disponibilidade por OLT e piores ONUs; `from`, `to` (com fuso), `format=json|csv|pdf` |
 | `GET /api/reports/alarms` | alarmes do período, por tipo e MTTR; mesmos parâmetros |
+| `GET /api/management/summary` | indicadores de gestão (rede, capacidade, prevenção, cadastro); `from`, `to`, `format=json|pdf` |
+| `GET /api/management/data-issues` | clientes com pendência no cadastro: `kind` (`no_serial`, `duplicate_serial`, `onu_duplicated`...), `q`, `city`, paginação; `format=csv` (`kind=all` só no CSV) |
 | `GET /api/internal/collector/olts` | só para o coletor (header `X-Service-Token`) |
 
 OLT, ONU ou alarme de outro provedor responde **404** (não 403), para nem

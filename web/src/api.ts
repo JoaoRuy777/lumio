@@ -1303,3 +1303,113 @@ export function scriptFields(commands: string): string[] {
     .join("\n");
   return [...new Set([...text.matchAll(/\{([a-z_]+)\}/g)].map((m) => m[1]))];
 }
+
+// ------------------------------------------------------------------ gestão
+
+export interface MgmtNetworkRow {
+  city: string;
+  other: boolean;
+  customers: number;
+  with_onu: number;
+  online: number;
+  offline: number;
+  inactive: number;
+  monitored: number;
+  availability_pct: number | null;
+  affected: number;
+  affected_pct: number | null;
+  outages: number;
+  down_min: number;
+  recurrent: number;
+  rx_low: number;
+  rx_warn: number;
+}
+
+export type IssueKind =
+  | "no_serial"
+  | "duplicate_serial"
+  | "onu_not_found"
+  | "inactive"
+  | "onu_duplicated"
+  | "no_cto"
+  | "cto_unknown"
+  | "no_port"
+  | "port_conflict"
+  | "position_diff"
+  | "no_coords";
+
+export interface MgmtSummary {
+  period: { from: string; to: string; effective_from: string; effective_to: string };
+  monitoring_since: string | null;
+  network: {
+    total: MgmtNetworkRow | null;
+    by_city: MgmtNetworkRow[];
+    daily: { day: string; affected: number; outages: number; fiber_cuts: number }[];
+    fiber_cuts: { count: number; open: number; mttr_min: number | null };
+    worst_ctos: { id: string; name: string; city: string | null; customers: number; affected: number; outages: number; down_min: number }[];
+  };
+  prevention: {
+    rx_low: number;
+    rx_warn: number;
+    rx_low_dbm: number;
+    rx_warn_dbm: number;
+    trend: number;
+    trend_days: number;
+    recurrent: number;
+    recurrent_min: number;
+    onus_flapping_open: number;
+    pons_unstable_open: number;
+    unstable_pons: { id: string; olt: string; pon: string; alerts: number; open: boolean }[];
+    by_city: { city: string; online: number; rx_low: number; rx_warn: number; recurrent: number }[];
+  };
+  capacity: {
+    customers: number;
+    growth: {
+      start: number | null;
+      end: number | null;
+      created: number;
+      removed: number;
+      syncs: number;
+      since: string | null;
+      daily: { day: string; customers: number }[];
+    };
+    ctos: {
+      total: number;
+      ports: number;
+      used: number;
+      free: number;
+      occupancy_pct: number | null;
+      buckets: { over: number; full: number; high: number; ok: number; empty: number };
+      high_pct: number;
+      by_city: { city: string; other: boolean; ctos: number; ports: number; used: number; free: number; full: number; occupancy_pct: number | null }[];
+    };
+    pons: {
+      total: number;
+      limit: number;
+      near_limit: number;
+      buckets: { near: number; mid: number; low: number; empty: number };
+      fullest: { id: string; olt: string; pon: string; onus: number }[];
+    };
+  };
+  data: {
+    customers: number;
+    complete: number;
+    complete_pct: number | null;
+    erp_contracts: number | null;
+    erp_sync_at: string | null;
+    erp_issues_ready: boolean;
+    kinds: { kind: IssueKind; label: string; description: string; fix_in: "erp" | "olt" | "lumio"; count: number; source: "erp" | "lumio" }[];
+  };
+}
+
+export interface DataIssue {
+  kind: IssueKind;
+  code: string | null;
+  name: string | null;
+  serial: string | null;
+  city: string | null;
+  district: string | null;
+  cto: string | null;
+  cto_port: number | null;
+  detail: string | null;
+}
