@@ -75,6 +75,8 @@ async def test_pendencias_do_cadastro_lista_busca_e_csv(client, net, pool, erp, 
     page = await get(client, net, "/management/data-issues", kind="duplicate_serial")
     [dup] = page["items"]
     assert (dup["code"], dup["name"]) == ("901", "Repetido") and "ficou com o contrato" in dup["detail"]
+    # a lista diz o que ela é: a tela própria da pendência não precisa do resumo
+    assert (page["label"], page["fix_in"]) == ("Serial repetido", "erp") and "mais de um contrato" in page["description"]
     page = await get(client, net, "/management/data-issues", kind="no_cto", q="0/1/1", limit=3)
     assert (page["total"], len(page["items"])) == (8, 3)          # busca pelo nome
     page = await get(client, net, "/management/data-issues", kind="no_cto", q="cliente", limit=3, offset=3)

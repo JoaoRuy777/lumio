@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
+import { Crumbs } from "../components/Crumbs";
 import {
   api,
   ApiError,
@@ -61,12 +62,8 @@ export function MigrationPage({ me }: { me: Me }) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex-1">
-          <p className="text-sm text-slate-500">
-            <Link to="/migracoes" className="hover:underline">
-              Migrações
-            </Link>
-          </p>
-          <h1 className="flex flex-wrap items-center gap-3 text-2xl font-bold tracking-tight">
+          <Crumbs items={[{ label: "Migrações", to: "/migracoes" }, { label: d.name }]} />
+          <h1 className="mt-3 flex flex-wrap items-center gap-3 text-2xl font-bold tracking-tight">
             {d.name} <MigrationBadge status={d.status} />
           </h1>
           <p className="mt-1 text-sm text-slate-600">

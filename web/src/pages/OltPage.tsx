@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
+import { Crumbs } from "../components/Crumbs";
 import { api, query, type Alarm, type ChassisPon, type Olt, type Page, type Pon } from "../api";
 import { AlarmTable } from "../components/AlarmTable";
 import { OltChassis } from "../components/OltChassis";
@@ -34,10 +35,8 @@ export function OltPage() {
   return (
     <div className="space-y-6">
       <div>
-        <Link to="/olts" className="text-sm text-slate-500 hover:underline">
-          ← OLTs
-        </Link>
-        <div className="mt-1 flex flex-wrap items-center gap-3">
+        <Crumbs items={[{ label: "OLTs", to: "/olts" }, { label: o.name }]} />
+        <div className="mt-3 flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-bold tracking-tight">{o.name}</h1>
           <StatusBadge status={o.collection_status} />
         </div>

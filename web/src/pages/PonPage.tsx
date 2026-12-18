@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
+import { Crumbs } from "../components/Crumbs";
 import { api, type PonHealth } from "../api";
 import { VerdictBadge } from "../components/PonVerdict";
 import { Card, Loading } from "../components/ui";
@@ -78,12 +79,8 @@ export function PonPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm text-slate-500">
-            <Link to={`/olts/${h.olt_id}`} className="hover:underline">
-              {h.olt_name}
-            </Link>{" "}
-            · Saúde da PON
-          </p>
+          <Crumbs items={[{ label: "OLTs", to: "/olts" }, { label: h.olt_name, to: `/olts/${h.olt_id}` }, { label: `PON ${h.pon}` }]} />
+          <p className="mt-3 text-sm text-slate-500">Saúde da PON</p>
           <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
             PON {h.pon} <VerdictBadge verdict={h.verdict} />
           </h1>

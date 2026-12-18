@@ -1,8 +1,9 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useParams } from "react-router";
+import { Crumbs } from "../components/Crumbs";
 import { api, ApiError, downloadFile, query, type DataIssue, type IssueKind, type MgmtNetworkRow, type MgmtSummary } from "../api";
-import { Button, Card, inputClass, Loading, Pager, td, th } from "../components/ui";
+import { Button, Card, EmptyState, inputClass, Loading, Pager, td, th } from "../components/ui";
 import { DailyColumns, Meter, SegmentedBar } from "../components/mgmtCharts";
 
 /*
@@ -581,10 +582,8 @@ const FIX_IN = { erp: "Corrigir no ERP", olt: "Corrigir na OLT", lumio: "Corrigi
 
 function DataSection({ s }: { s: MgmtSummary }) {
   const d = s.data;
-  const [kind, setKind] = useState<IssueKind | null>(null);
   const kinds = [...d.kinds].sort((a, b) => b.count - a.count);
   const outside = d.erp_contracts != null ? d.erp_contracts - d.customers : null;
-  const selected = d.kinds.find((k) => k.kind === kind) ?? null;
   return (
     <section className="space-y-4" aria-labelledby="cadastro">
       <SectionTitle id="cadastro" title="Cadastro" question="A base do ERP está certa? O que a equipe precisa corrigir?" />
@@ -606,7 +605,7 @@ function DataSection({ s }: { s: MgmtSummary }) {
                 {d.erp_sync_at && <span className="text-slate-500"> Última sincronização: {dateTimeBR(d.erp_sync_at)}.</span>}
               </p>
             )}
-            <p className="text-slate-500">Um cliente pode ter mais de uma pendência. Clique numa pendência para ver a lista.</p>
+            <p className="text-slate-500">Um cliente pode ter mais de uma pendência. Clique numa pendência para abrir a lista dela.</p>
           </div>
         </div>
       </Card>
@@ -614,33 +613,34 @@ function DataSection({ s }: { s: MgmtSummary }) {
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Pendências do cadastro">
         {kinds.map((k) => {
           const pending = k.source === "erp" && !d.erp_issues_ready;
-          const active = k.kind === kind;
+          const body = (
+            <>
+              <span className="flex items-baseline justify-between gap-2">
+                <span className="font-medium">{k.label}</span>
+                <span className="text-2xl font-semibold tabular-nums">{nf(k.count)}</span>
+              </span>
+              <span className="text-sm text-slate-500">{k.description}</span>
+              <span className="mt-auto pt-1 text-xs font-medium text-slate-600">
+                {FIX_IN[k.fix_in]}
+                {pending && <span className="font-normal text-amber-700"> · lista disponível após a próxima sincronização do ERP</span>}
+              </span>
+            </>
+          );
+          const cls = "flex h-full w-full flex-col gap-1 rounded-xl border border-slate-200 bg-surface p-4 text-left";
           return (
             <li key={k.kind}>
-              <button
-                aria-pressed={active}
-                onClick={() => setKind(active ? null : k.kind)}
-                disabled={k.count === 0}
-                className={`flex h-full w-full flex-col gap-1 rounded-xl border bg-surface p-4 text-left transition-colors disabled:cursor-default disabled:opacity-60 ${
-                  active ? "border-brand-500 ring-2 ring-brand-500/30" : "border-slate-200 hover:border-brand-500"
-                }`}
-              >
-                <span className="flex items-baseline justify-between gap-2">
-                  <span className="font-medium">{k.label}</span>
-                  <span className="text-2xl font-semibold tabular-nums">{nf(k.count)}</span>
-                </span>
-                <span className="text-sm text-slate-500">{k.description}</span>
-                <span className="mt-auto pt-1 text-xs font-medium text-slate-600">
-                  {FIX_IN[k.fix_in]}
-                  {pending && <span className="font-normal text-amber-700"> · lista disponível após a próxima sincronização do ERP</span>}
-                </span>
-              </button>
+              {k.count === 0 ? (
+                <div className={`${cls} opacity-60`}>{body}</div>
+              ) : (
+                <Link to={`/gestao/cadastro/${k.kind}`} className={`${cls} transition-colors hover:border-brand-500`}>
+                  {body}
+                </Link>
+              )}
             </li>
           );
         })}
       </ul>
 
-      {selected && <IssueList kind={selected.kind} label={selected.label} />}
       <div className="flex justify-end">
         <DownloadButton path={`/management/data-issues${query({ kind: "all", format: "csv" })}`} label="Baixar todas as pendências (CSV)" />
       </div>
@@ -677,17 +677,57 @@ function DownloadButton({ path, label }: { path: string; label: string }) {
 
 const PAGE = 50;
 
-function IssueList({ kind, label }: { kind: IssueKind; label: string }) {
+interface IssuePage {
+  items: DataIssue[];
+  total: number;
+  label: string;
+  description: string;
+  fix_in: keyof typeof FIX_IN;
+}
+const fetchIssues = (kind: IssueKind, q: string, offset: number) =>
+  api<IssuePage>(`/management/data-issues${query({ kind, q, limit: PAGE, offset })}`);
+
+/** /gestao/cadastro/<tipo>: tela própria de uma pendência do cadastro, com a lista dos clientes. */
+export function ManagementIssuePage() {
+  const kind = useParams().kind as IssueKind;
+  // mesma chave da primeira página da lista: uma consulta só
+  const head = useQuery({ queryKey: ["management", "issues", kind, "", 0], queryFn: () => fetchIssues(kind, "", 0), retry: false });
+  if (head.error)
+    return (
+      <div className="space-y-4">
+        <Crumbs items={[{ label: "Gestão", to: "/gestao" }, { label: "Pendência não encontrada" }]} />
+        <EmptyState title="Pendência não encontrada." text="Volte para a Gestão e escolha uma pendência do cadastro." />
+      </div>
+    );
+  const h = head.data;
+  return (
+    <div className="space-y-6">
+      <div>
+        <Crumbs items={[{ label: "Gestão", to: "/gestao" }, { label: "Cadastro", to: "/gestao" }, { label: h?.label ?? "Pendência" }]} />
+        <p className="mt-3 text-sm text-slate-500">Pendência do cadastro</p>
+        <h1 className="text-2xl font-bold tracking-tight">{h?.label ?? "Carregando…"}</h1>
+        {h && (
+          <p className="mt-1 max-w-3xl text-sm text-slate-600">
+            {h.description} <span className="font-medium text-slate-700">{FIX_IN[h.fix_in]}.</span>
+          </p>
+        )}
+      </div>
+      <IssueList kind={kind} />
+    </div>
+  );
+}
+
+function IssueList({ kind }: { kind: IssueKind }) {
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
   const list = useQuery({
     queryKey: ["management", "issues", kind, q, offset],
-    queryFn: () => api<{ items: DataIssue[]; total: number }>(`/management/data-issues${query({ kind, q, limit: PAGE, offset })}`),
+    queryFn: () => fetchIssues(kind, q, offset),
     placeholderData: keepPreviousData,
   });
   return (
     <Card
-      title={label}
+      title={list.data ? `${nf(list.data.total)} ${list.data.total === 1 ? "cliente" : "clientes"}` : "Clientes"}
       actions={<DownloadButton path={`/management/data-issues${query({ kind, q, format: "csv" })}`} label="Baixar CSV" />}
     >
       <div className="border-b border-slate-200 p-3">

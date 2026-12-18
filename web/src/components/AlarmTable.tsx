@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useState, type MouseEvent } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { api, ApiError, query, type Alarm, type Page, type Severity } from "../api";
 import { ago, dateTime, dbm, duration, kindLabel, location, stopwatch } from "../format";
@@ -64,7 +64,6 @@ function ExtraBadges({ alarm: a }: { alarm: Alarm }) {
 }
 
 /** Tela larga o bastante para a lista e o chamado lado a lado. */
-const wide = () => typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1280px)").matches;
 
 function Detail({ alarm }: { alarm: Alarm }) {
   const rx = alarm.details.rx_dbm;
@@ -143,17 +142,11 @@ export function AlarmTable({
   history = false,
   compact = false,
   emptyText,
-  selectedId,
-  onSelect,
 }: {
   alarms: Alarm[];
   history?: boolean;
   compact?: boolean;
   emptyText?: string;
-  /** chamado aberto no painel ao lado (destaca a linha) */
-  selectedId?: string | null;
-  /** em tela larga, abrir o chamado no painel em vez de trocar de página */
-  onSelect?: (a: Alarm) => void;
 }) {
   const qc = useQueryClient();
   const { fresh } = useLive();
@@ -191,11 +184,6 @@ export function AlarmTable({
       return n;
     });
   const cols = compact ? 4 : 6;
-  const openTicket = (a: Alarm) => (e: MouseEvent) => {
-    if (!onSelect || a.parent_id || e.ctrlKey || e.metaKey || e.shiftKey || !wide()) return;
-    e.preventDefault();
-    onSelect(a);
-  };
 
   const canAssume = (a: Alarm) => !a.parent_id && !a.assigned_to && !a.work_closed_at && a.status !== "cleared";
 
@@ -288,16 +276,15 @@ export function AlarmTable({
           {alarms.map((a) => (
             <Fragment key={a.id}>
               <tr
-                className={`transition-colors ${a.id === selectedId ? "bg-brand-50" : fresh.has(a.id) && a.status === "active" ? "bg-red-50/60" : "hover:bg-slate-50"}`}
+                className={`transition-colors ${fresh.has(a.id) && a.status === "active" ? "bg-red-50/60" : "hover:bg-slate-50"}`}
                 data-alarm-id={a.id}
-                aria-current={a.id === selectedId ? "true" : undefined}
               >
                 <td className={`${td} ${a.status === "cleared" ? "" : STRIPE[a.severity]}`}>
                   <SeverityBadge severity={a.severity} />
                 </td>
                 <td className={td}>
                   <p className="font-medium">
-                    <Link to={`/alarms/${a.id}`} className="hover:underline" onClick={openTicket(a)}>
+                    <Link to={`/alarms/${a.id}`} className="hover:underline">
                       {kindLabel[a.kind]}
                     </Link>
                     <Detail alarm={a} />
@@ -335,7 +322,7 @@ export function AlarmTable({
                       </Button>
                     ) : (
                       !a.parent_id && (
-                        <Link to={`/alarms/${a.id}`} className="text-sm font-medium text-brand-600 hover:underline" onClick={openTicket(a)}>
+                        <Link to={`/alarms/${a.id}`} className="text-sm font-medium text-brand-600 hover:underline">
                           Abrir chamado
                         </Link>
                       )

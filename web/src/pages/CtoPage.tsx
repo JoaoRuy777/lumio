@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
+import { Crumbs } from "../components/Crumbs";
 import { api, type CtoClient, type CtoDetail, type CustomerState, type Me } from "../api";
 import { Button, Card, EmptyState, Loading, td, th } from "../components/ui";
 import { ago, dateTime, dbm, dropCause, RX_LIMIT_DBM } from "../format";
@@ -76,9 +77,7 @@ export function CtoPage({ me }: { me: Me }) {
   if (error || !data) {
     return (
       <div className="space-y-4">
-        <Link to="/ctos" className="text-sm text-slate-500 hover:underline">
-          ← CTOs
-        </Link>
+        <Crumbs items={[{ label: "CTOs", to: "/ctos" }, { label: "CTO não encontrada" }]} />
         <EmptyState title="CTO não encontrada." text="Ela pode ter sido removida." />
       </div>
     );
@@ -107,10 +106,8 @@ export function CtoPage({ me }: { me: Me }) {
   return (
     <div className="space-y-6">
       <div>
-        <Link to="/ctos" className="text-sm text-slate-500 hover:underline">
-          ← CTOs
-        </Link>
-        <div className="mt-1 flex flex-wrap items-center gap-3">
+        <Crumbs items={[{ label: "CTOs", to: "/ctos" }, { label: `CTO ${t.name}` }]} />
+        <div className="mt-3 flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-bold tracking-tight">CTO {t.name}</h1>
           <CtoBadge cto={t} />
           {t.ticket_id && (

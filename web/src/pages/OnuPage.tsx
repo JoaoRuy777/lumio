@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
+import { Crumbs } from "../components/Crumbs";
 import { acsLink, api, query, type AtRiskOnu, type Alarm, type Customer, type Me, type Onu, type Page, type Readings } from "../api";
 import { AlarmTable } from "../components/AlarmTable";
 import { OnuAcs } from "../components/OnuAcs";
@@ -90,10 +91,15 @@ export function OnuPage() {
   return (
     <div className="space-y-6">
       <div>
-        <Link to="/onus" className="text-sm text-slate-500 hover:underline">
-          ← ONUs
-        </Link>
-        <div className="mt-1 flex flex-wrap items-center gap-3">
+        <Crumbs
+          items={[
+            { label: "OLTs", to: "/olts" },
+            { label: o.olt_name, to: `/olts/${o.olt_id}` },
+            { label: `PON ${o.pon}`, to: `/pons/${o.pon_id}` },
+            { label: o.serial ?? "ONU sem serial" },
+          ]}
+        />
+        <div className="mt-3 flex flex-wrap items-center gap-3">
           <h1 className="font-mono text-2xl font-bold tracking-tight">{o.serial ?? "ONU sem serial"}</h1>
           <OnuState online={o.online} />
           {me.data?.acs_url && o.serial && (

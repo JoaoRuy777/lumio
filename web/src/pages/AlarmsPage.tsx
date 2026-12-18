@@ -1,9 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
-import { api, query, type Alarm, type Me, type Page, type Severity } from "../api";
+import { Navigate, useSearchParams } from "react-router";
+import { api, query, type Alarm, type Page, type Severity } from "../api";
 import { AlarmTable } from "../components/AlarmTable";
 import { MaintenanceBanner } from "../components/MaintenanceBanner";
-import { Ticket } from "../components/Ticket";
 import { Card, Loading, Pager, SeverityIcon } from "../components/ui";
 import { severityLabel } from "../format";
 
@@ -22,12 +21,8 @@ export function AlarmsPage() {
   const tab: Tab = raw === "cleared" || raw === "mine" ? raw : "open";
   const severity = params.getAll("severity") as Severity[];
   const offset = Number(params.get("offset") ?? 0);
-  const selected = params.get("chamado"); // chamado aberto no painel ao lado
-  const me = useQuery({
-    queryKey: ["me"],
-    queryFn: () => api<Me>("/auth/me"),
-    enabled: !!selected,
-  });
+  // link antigo (?chamado=), de quando o chamado abria num painel ao lado: vai para a tela dele
+  const oldTicket = params.get("chamado");
 
   const { data, isPending, error } = useQuery({
     queryKey: ["alarms", tab, severity, offset],
@@ -44,7 +39,7 @@ export function AlarmsPage() {
       next.delete(k);
       for (const item of v === null ? [] : Array.isArray(v) ? v : [v]) next.append(k, item);
     }
-    if (!("offset" in changes) && !("chamado" in changes)) next.delete("offset");
+    if (!("offset" in changes)) next.delete("offset");
     setParams(next);
   }
 
@@ -52,6 +47,8 @@ export function AlarmsPage() {
     update({
       severity: severity.includes(s) ? severity.filter((x) => x !== s) : [...severity, s],
     });
+
+  if (oldTicket) return <Navigate to={`/alarms/${encodeURIComponent(oldTicket)}`} replace />;
 
   const items = data?.items ?? [];
   const waiting = tab === "open" ? items.filter((a) => !a.assigned_to && !a.work_closed_at && a.status !== "cleared").length : 0;
@@ -120,8 +117,7 @@ export function AlarmsPage() {
         </fieldset>
       </div>
 
-      <div className={selected ? "grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(400px,460px)]" : ""}>
-        <Card className="min-w-0">
+      <Card className="min-w-0">
           {isPending ? (
             <Loading rows={5} />
           ) : error ? (
@@ -133,28 +129,12 @@ export function AlarmsPage() {
               <AlarmTable
                 alarms={data.items}
                 history={tab === "cleared"}
-                compact={!!selected}
                 emptyText={tab === "mine" ? "Nenhum chamado com você agora. Assuma um na aba Abertos." : undefined}
-                selectedId={selected}
-                onSelect={(a) => update({ chamado: a.id })}
               />
               <Pager total={data.total} limit={LIMIT} offset={offset} onChange={(o) => update({ offset: String(o) })} />
             </>
           )}
-        </Card>
-        {selected && (
-          <aside
-            className="order-first rounded-xl border border-slate-200 bg-surface p-4 xl:sticky xl:top-20 xl:order-none xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto"
-            aria-label="Chamado selecionado"
-          >
-            {me.data ? (
-              <Ticket key={selected} id={selected} me={me.data} layout="panel" onClose={() => update({ chamado: null })} />
-            ) : (
-              <Loading rows={5} />
-            )}
-          </aside>
-        )}
-      </div>
+      </Card>
     </div>
   );
 }

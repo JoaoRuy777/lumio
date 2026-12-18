@@ -33,6 +33,10 @@ class IssueRow(BaseModel):
 class IssuePage(BaseModel):
     items: list[IssueRow]
     total: int
+    # o tipo da lista, para a tela própria da pendência não depender do resumo (que é lento)
+    label: str
+    description: str
+    fix_in: Literal["erp", "olt", "lumio"]
 
 
 @router.get("/summary", summary="Indicadores de gestão do período: rede, base e capacidade, prevenção e cadastro "
@@ -62,4 +66,6 @@ async def data_issues(user: User, db: TenantDb, kind: IssueKind,
     if kind == "all":
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "escolha um tipo (all só no CSV)")
     rows, total = await management.issue_rows(db, kind, q, city, limit=limit, offset=offset)
-    return IssuePage(items=[IssueRow(**r) for r in rows], total=total)
+    label, description, fix_in = management.ISSUE_KINDS[kind]
+    return IssuePage(items=[IssueRow(**r) for r in rows], total=total,
+                     label=label, description=description, fix_in=fix_in)

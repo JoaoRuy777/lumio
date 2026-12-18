@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, type ReactNode } from "react";
 import { useEffect, useState } from "react";
-import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useLocation } from "react-router";
+import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigationType } from "react-router";
 import { api, LOGOUT_EVENT, session, type Me, type Overview } from "./api";
 import { LiveProvider } from "./live";
 import { ThemeToggle } from "./theme";
@@ -33,6 +33,7 @@ const OltsPage = lazy(() => import("./pages/OltsPage").then((m) => ({ default: m
 const OnusPage = lazy(() => import("./pages/OnusPage").then((m) => ({ default: m.OnusPage })));
 const NotificationsPage = lazy(() => import("./pages/NotificationsPage").then((m) => ({ default: m.NotificationsPage })));
 const ManagementPage = lazy(() => import("./pages/ManagementPage").then((m) => ({ default: m.ManagementPage })));
+const ManagementIssuePage = lazy(() => import("./pages/ManagementPage").then((m) => ({ default: m.ManagementIssuePage })));
 const ReportsPage = lazy(() => import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage })));
 const CustomersPage = lazy(() => import("./pages/CustomersPage").then((m) => ({ default: m.CustomersPage })));
 const CtoPage = lazy(() => import("./pages/CtoPage").then((m) => ({ default: m.CtoPage })));
@@ -123,6 +124,7 @@ export function AppRoutes({ onLogout }: { onLogout: () => void }) {
         <Route path="alarms/:id" element={<MeGate>{(me) => <AlarmPage me={me} />}</MeGate>} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="gestao" element={<ManagementPage />} />
+        <Route path="gestao/cadastro/:kind" element={<ManagementIssuePage />} />
         <Route path="sinal-piorando" element={<SignalTrendPage />} />
         <Route path="mensagens" element={<MeGate>{(me) => <MessagesPage me={me} />}</MeGate>} />
         <Route path="notifications" element={<MeGate>{(me) => <NotificationsPage me={me} />}</MeGate>} />
@@ -210,6 +212,12 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const [drawer, setDrawer] = useState(false);
   const location = useLocation();
   useEffect(() => setDrawer(false), [location.pathname]);
+  // tela nova começa do topo (sem isso, a OLT clicada no fim da Visão geral abria já rolada para baixo);
+  // voltar/avançar do navegador (POP) mantém onde a pessoa estava
+  const navType = useNavigationType();
+  useEffect(() => {
+    if (navType !== "POP") window.scrollTo?.({ top: 0 });
+  }, [location.pathname]);
   // contador no título da aba: dá para ver os alarmes estando em outra aba
   useEffect(() => {
     document.title = open > 0 ? `(${open}) Lumio · Monitoramento GPON` : "Lumio · Monitoramento GPON";

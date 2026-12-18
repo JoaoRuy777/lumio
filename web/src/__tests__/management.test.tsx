@@ -2,7 +2,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { MgmtSummary } from "../api";
-import { managementPeriod, ManagementPage } from "../pages/ManagementPage";
+import { Route, Routes } from "react-router";
+import { managementPeriod, ManagementIssuePage, ManagementPage } from "../pages/ManagementPage";
 import { mockApi, renderWithQuery } from "./helpers";
 
 const city = (over: Partial<MgmtSummary["network"]["by_city"][number]>) => ({
@@ -97,11 +98,14 @@ describe("tela de gestão", () => {
     await waitFor(() => expect(calls.filter((c) => c.key === "GET /management/summary")).toHaveLength(2));
   });
 
-  it("cadastro: lista de uma pendência, busca e aviso das que dependem da sincronização", async () => {
+  it("cadastro: cada pendência abre a tela dela, com a lista, a busca e o caminho de volta", async () => {
     const calls = mockApi({
       "GET /management/summary": () => ({ json: summary }),
       "GET /management/data-issues": (_b, url) => ({
         json: {
+          label: "Sem CTO vinculada",
+          description: "O contrato não tem CTO (splitter) no ERP.",
+          fix_in: "erp",
           total: url.searchParams.get("q") ? 0 : 1,
           items: url.searchParams.get("q")
             ? []
@@ -110,18 +114,29 @@ describe("tela de gestão", () => {
         },
       }),
     });
-    renderWithQuery(<ManagementPage />);
+    renderWithQuery(
+      <Routes>
+        <Route path="/gestao" element={<ManagementPage />} />
+        <Route path="/gestao/cadastro/:kind" element={<ManagementIssuePage />} />
+      </Routes>,
+      { route: "/gestao" },
+    );
     const list = await screen.findByRole("list", { name: "Pendências do cadastro" });
-    // a maior pendência primeiro
-    const cards = within(list).getAllByRole("button");
+    // a maior pendência primeiro; cada uma é um link para a tela dela
+    const cards = within(list).getAllByRole("link");
     expect(cards[0]).toHaveTextContent("Sem CTO vinculada");
-    expect(within(list).getByRole("button", { name: /Sem serial da ONU/ })).toHaveTextContent("após a próxima sincronização");
-    expect(within(list).getByRole("button", { name: /ONU em mais de uma OLT/ })).toHaveTextContent("Corrigir na OLT");
-    expect(within(list).getByRole("button", { name: /Porta da CTO repetida/ })).toBeDisabled();
+    expect(cards[0]).toHaveAttribute("href", "/gestao/cadastro/no_cto");
+    expect(within(list).getByRole("link", { name: /Sem serial da ONU/ })).toHaveTextContent("após a próxima sincronização");
+    expect(within(list).getByRole("link", { name: /ONU em mais de uma OLT/ })).toHaveTextContent("Corrigir na OLT");
+    expect(within(list).queryByRole("link", { name: /Porta da CTO repetida/ })).not.toBeInTheDocument(); // zero: não abre
 
-    await userEvent.click(within(list).getByRole("button", { name: /Sem CTO vinculada/ }));
+    await userEvent.click(cards[0]);
+    expect(await screen.findByRole("heading", { level: 1, name: "Sem CTO vinculada" })).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Pendências do cadastro" })).not.toBeInTheDocument();
     expect(await screen.findByRole("cell", { name: "DEBORA" })).toBeInTheDocument();
     expect(calls.find((c) => c.key === "GET /management/data-issues")!.url.searchParams.get("kind")).toBe("no_cto");
+    const caminho = screen.getByRole("navigation", { name: "Caminho" });
+    expect(within(caminho).getByRole("link", { name: "Gestão" })).toHaveAttribute("href", "/gestao");
 
     await userEvent.type(screen.getByRole("searchbox", { name: "Buscar na lista" }), "zzz");
     expect(await screen.findByText("Nada encontrado com essa busca.")).toBeInTheDocument();

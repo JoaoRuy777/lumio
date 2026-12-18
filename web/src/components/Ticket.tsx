@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
+import { Crumbs } from "./Crumbs";
 import { api, ApiError, type Alarm, type AppUser, type Cause, type Me, type TimelineItem } from "../api";
 import { Children } from "./AlarmTable";
-import { Icon } from "./icons";
 import { AlarmStatusBadge, Button, Card, Field, inputClass, Loading, SeverityBadge } from "./ui";
 import { causeLabel, dateTime, dbm, dropCause, kindLabel, location, stopwatch } from "../format";
 import { useToast } from "../toast";
@@ -115,11 +115,9 @@ function Timeline({ items }: { items: TimelineItem[] }) {
 
 /**
  * O chamado: relógios, ações (assumir, transferir, encerrar), ONUs afetadas e
- * linha do tempo. Usado na página própria (/alarms/:id) e no painel ao lado da
- * lista da central de alarmes (layout "panel", mais estreito).
+ * linha do tempo. Tela própria do chamado (/alarms/:id).
  */
-export function Ticket({ id, me, layout = "page", onClose }: { id: string; me: Me; layout?: "page" | "panel"; onClose?: () => void }) {
-  const panel = layout === "panel";
+export function Ticket({ id, me }: { id: string; me: Me }) {
   const qc = useQueryClient();
   const now = useNow();
   const [error, setError] = useState<string | null>(null);
@@ -202,36 +200,18 @@ export function Ticket({ id, me, layout = "page", onClose }: { id: string; me: M
     );
   }
 
-  const Title = panel ? "h2" : "h1";
   return (
-    <section className={panel ? "space-y-4" : "space-y-6"} aria-label="Chamado">
+    <section className="space-y-6" aria-label="Chamado">
       <div>
-        {panel ? (
-          <div className="flex items-center justify-between gap-2">
-            <Link to={`/alarms/${a.id}`} className="text-sm font-medium text-brand-600 hover:underline">
-              Abrir em tela cheia
-            </Link>
-            <button
-              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-              onClick={onClose}
-              aria-label="Fechar chamado"
-            >
-              <Icon name="close" className="size-4" />
-            </button>
-          </div>
-        ) : (
-          <Link to="/alarms" className="text-sm text-slate-500 hover:underline">
-            ← Alarmes
-          </Link>
-        )}
-        <div className="mt-2 flex flex-wrap items-center gap-3">
+        <Crumbs items={[{ label: "Alarmes", to: "/alarms" }, { label: kindLabel[a.kind] }]} />
+        <div className="mt-3 flex flex-wrap items-center gap-3">
           <SeverityBadge severity={a.severity} />
-          <Title className={`${panel ? "text-xl" : "text-2xl"} font-bold tracking-tight`}>
+          <h1 className="text-2xl font-bold tracking-tight">
             {kindLabel[a.kind]}
             {typeof rx === "number" && <span className="text-slate-500"> · {dbm(rx)}</span>}
             {typeof cpu === "number" && <span className="text-slate-500"> · CPU {cpu}%</span>}
             {cause && <span className="text-slate-500"> · {dropCause(cause)}</span>}
-          </Title>
+          </h1>
         </div>
         <p className="mt-1 text-sm text-slate-500">
           {location(a)}
@@ -302,7 +282,7 @@ export function Ticket({ id, me, layout = "page", onClose }: { id: string; me: M
         </p>
       ) : (
         <>
-          <div className={`grid gap-3 sm:grid-cols-2 ${panel ? "" : "lg:grid-cols-4"}`}>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Clock
               label={a.cleared_at ? "Duração na rede" : "Falha na rede há"}
               value={stopwatch(a.created_at, a.cleared_at, now)}

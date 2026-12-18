@@ -106,9 +106,7 @@ describe("relatório de atendimento", () => {
 });
 
 describe("central de alarmes", () => {
-  it("em tela larga, abre o chamado no painel ao lado da lista e fecha", async () => {
-    const { vi } = await import("vitest");
-    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("min-width"), media: q, addEventListener() {}, removeEventListener() {} }));
+  it("clicar no alarme abre a tela do chamado, com o caminho e o Voltar para a lista", async () => {
     const { AlarmsPage } = await import("../pages/AlarmsPage");
     const alarm = makeAlarm({ created_at: minutesAgo(12), assigned_to: "Ana", assigned_to_id: "u1", first_assigned_at: minutesAgo(10), assigned_at: minutesAgo(10) });
     const waiting = makeAlarm({ id: "alarm-2", kind: "olt_unreachable", pon: null, children: 0, created_at: minutesAgo(3) });
@@ -119,17 +117,36 @@ describe("central de alarmes", () => {
       "GET /alarms/alarm-1/timeline": () => ({ json: [{ at: minutesAgo(12), kind: "opened", actor: null, target: null, body: null }] }),
       "GET /users": () => ({ json: { items: [] } }),
     });
-    renderWithQuery(<AlarmsPage />, { route: "/alarms" });
+    renderWithQuery(
+      <Routes>
+        <Route path="/alarms" element={<AlarmsPage />} />
+        <Route path="/alarms/:id" element={<AlarmPage me={me} />} />
+      </Routes>,
+      { route: "/alarms" },
+    );
 
     expect(await screen.findByText(/sem responsável/)).toHaveTextContent("1 sem responsável");
     await userEvent.click(screen.getByRole("link", { name: "Rompimento de fibra" }));
-    const panel = await screen.findByRole("complementary", { name: "Chamado selecionado" });
-    expect(await within(panel).findByText("Em atendimento")).toBeInTheDocument();
-    expect(within(panel).getByRole("link", { name: "Abrir em tela cheia" })).toHaveAttribute("href", "/alarms/alarm-1");
-    expect(screen.getByRole("link", { name: "Rompimento de fibra" }).closest("tr")).toHaveAttribute("aria-current", "true");
+    // tela própria, sem painel por cima da lista
+    expect(await screen.findByRole("heading", { level: 1, name: /Rompimento de fibra/ })).toBeInTheDocument();
+    expect(screen.queryByText(/sem responsável/)).not.toBeInTheDocument();
+    const caminho = screen.getByRole("navigation", { name: "Caminho" });
+    expect(within(caminho).getByRole("link", { name: "Alarmes" })).toHaveAttribute("href", "/alarms");
 
-    await userEvent.click(within(panel).getByRole("button", { name: "Fechar chamado" }));
-    expect(screen.queryByRole("complementary", { name: "Chamado selecionado" })).not.toBeInTheDocument();
-    vi.unstubAllGlobals();
+    await userEvent.click(within(caminho).getByRole("button", { name: /Voltar/ }));
+    expect(await screen.findByText(/sem responsável/)).toBeInTheDocument();
+  });
+
+  it("link antigo do painel (?chamado=) vai para a tela do chamado", async () => {
+    const { AlarmsPage } = await import("../pages/AlarmsPage");
+    mockApi({ "GET /alarms": () => ({ json: { items: [], total: 0 } }) });
+    renderWithQuery(
+      <Routes>
+        <Route path="/alarms" element={<AlarmsPage />} />
+        <Route path="/alarms/:id" element={<p>tela do chamado</p>} />
+      </Routes>,
+      { route: "/alarms?chamado=alarm-1" },
+    );
+    expect(await screen.findByText("tela do chamado")).toBeInTheDocument();
   });
 });
