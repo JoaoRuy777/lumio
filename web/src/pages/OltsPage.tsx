@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
+import { rowLinkClass, useRowLink } from "../components/rowLink";
 import { api, type Me, type Olt, type OltList, type OltSaved } from "../api";
 import { OltForm } from "../components/OltForm";
 import { Button, EmptyState, Loading, PlanUsageBar, StatusBadge } from "../components/ui";
@@ -13,6 +14,7 @@ function equipment(o: Olt) {
 }
 
 export function OltsPage({ me }: { me: Me }) {
+  const rowLink = useRowLink();
   const qc = useQueryClient();
   const [editing, setEditing] = useState<Editing>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -119,7 +121,7 @@ export function OltsPage({ me }: { me: Me }) {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {data.items.map((o) => (
-                <tr key={o.id}>
+                <tr key={o.id} className={rowLinkClass} {...rowLink(`/olts/${o.id}`)}>
                   <td className="px-4 py-3 font-medium">
                     <Link to={`/olts/${o.id}`} className="hover:underline">
                       {o.name}

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
+import { rowLinkClass, useRowLink } from "../components/rowLink";
 import { Crumbs } from "../components/Crumbs";
 import { api, type PonHealth } from "../api";
 import { VerdictBadge } from "../components/PonVerdict";
@@ -59,6 +60,7 @@ function Stat({ label, value, tone }: { label: string; value: string | number; t
 
 /** Saúde da PON, para o N2: veredito, quedas no tempo, por causa e quem mais cai. */
 export function PonPage() {
+  const rowLink = useRowLink();
   const { id } = useParams();
   const [hours, setHours] = useState(24);
   const { data: h, isPending, error } = useQuery({
@@ -180,7 +182,7 @@ export function PonPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {h.onus.map((o) => (
-                  <tr key={o.onu_id}>
+                  <tr key={o.onu_id} className={rowLinkClass} {...rowLink(`/onus/${o.onu_id}`)}>
                     <td className="px-4 py-2">
                       <Link to={`/onus/${o.onu_id}`} className="font-medium hover:underline">
                         #{o.onu_index}

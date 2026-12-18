@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ChangeEvent } from "react";
-import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
+import { Link, Navigate, useSearchParams } from "react-router";
+import { rowLinkClass, useRowLink } from "../components/rowLink";
 import { api, ApiError, query, type Cto, type CtoImportResult, type CtoPage, type CtoPort, type Me } from "../api";
 import { Button, Card, EmptyState, inputClass, Loading, Pager, td, th } from "../components/ui";
 import { CTO_COLOR, CTO_LABEL, STATE_COLOR, STATE_LABEL } from "../mapStates";
@@ -149,7 +150,7 @@ export function PortCell({ p }: { p: CtoPort }) {
 
 export function CtosPage({ me }: { me: Me }) {
   const qc = useQueryClient();
-  const navigate = useNavigate();
+  const rowLink = useRowLink();
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const legacy = params.get("cto"); // links antigos (/ctos?cto=...) abrem a página da CTO
@@ -271,13 +272,9 @@ export function CtosPage({ me }: { me: Me }) {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {items.map((t) => (
-                  <tr
-                    key={t.id}
-                    className="cursor-pointer hover:bg-slate-50"
-                    onClick={() => navigate(`/ctos/${t.id}`)}
-                  >
+                  <tr key={t.id} className={rowLinkClass} {...rowLink(`/ctos/${t.id}`)}>
                     <td className={td}>
-                      <Link to={`/ctos/${t.id}`} className="font-medium text-brand-700 hover:underline" onClick={(e) => e.stopPropagation()}>
+                      <Link to={`/ctos/${t.id}`} className="font-medium text-brand-700 hover:underline">
                         {t.name}
                       </Link>
                       {t.address && <p className="text-xs text-slate-500">{t.address}</p>}

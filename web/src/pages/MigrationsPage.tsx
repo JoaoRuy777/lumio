@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
+import { rowLinkClass, useRowLink } from "../components/rowLink";
 import {
   api,
   ApiError,
@@ -76,6 +77,7 @@ export function Progress({ done, total }: { done: number; total: number }) {
 }
 
 export function MigrationsPage({ me }: { me: Me }) {
+  const rowLink = useRowLink();
   const admin = me.role === "admin";
   const [creating, setCreating] = useState(false);
   const list = useQuery({
@@ -125,7 +127,7 @@ export function MigrationsPage({ me }: { me: Me }) {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {list.data.map((m) => (
-                  <tr key={m.id}>
+                  <tr key={m.id} className={rowLinkClass} {...rowLink(`/migracoes/${m.id}`)}>
                     <td className={td}>
                       <MigrationBadge status={m.status} />
                     </td>

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useState } from "react";
 import { Link } from "react-router";
+import { rowLinkClass, useRowLink } from "./rowLink";
 import { api, ApiError, query, type Alarm, type Page, type Severity } from "../api";
 import { ago, dateTime, dbm, duration, kindLabel, location, stopwatch } from "../format";
 import { useNow } from "../useNow";
@@ -156,6 +157,7 @@ export function AlarmTable({
   const now = useNow();
   const toast = useToast();
   const narrow = useNarrow();
+  const rowLink = useRowLink();
   const assume = useMutation({
     mutationFn: (a: Alarm) => api<Alarm>(`/alarms/${a.id}/assign`, { method: "POST", body: {} }),
     onSuccess: () => {
@@ -199,7 +201,8 @@ export function AlarmTable({
           {alarms.map((a) => (
             <li
               key={a.id}
-              className={`px-4 py-3 ${a.status === "cleared" ? "" : STRIPE[a.severity]} ${fresh.has(a.id) && a.status === "active" ? "bg-red-50/60" : ""}`}
+              {...rowLink(`/alarms/${a.id}`)}
+              className={`${rowLinkClass} px-4 py-3 ${a.status === "cleared" ? "" : STRIPE[a.severity]} ${fresh.has(a.id) && a.status === "active" ? "bg-red-50/60" : ""}`}
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -276,8 +279,9 @@ export function AlarmTable({
           {alarms.map((a) => (
             <Fragment key={a.id}>
               <tr
-                className={`transition-colors ${fresh.has(a.id) && a.status === "active" ? "bg-red-50/60" : "hover:bg-slate-50"}`}
+                className={`cursor-pointer transition-colors ${fresh.has(a.id) && a.status === "active" ? "bg-red-50/60" : "hover:bg-slate-50"}`}
                 data-alarm-id={a.id}
+                {...rowLink(`/alarms/${a.id}`)}
               >
                 <td className={`${td} ${a.status === "cleared" ? "" : STRIPE[a.severity]}`}>
                   <SeverityBadge severity={a.severity} />

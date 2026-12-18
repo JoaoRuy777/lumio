@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { Crumbs } from "../components/Crumbs";
+import { rowLinkClass, useRowLink } from "../components/rowLink";
 import { api, query, type Alarm, type ChassisPon, type Olt, type Page, type Pon } from "../api";
 import { AlarmTable } from "../components/AlarmTable";
 import { OltChassis } from "../components/OltChassis";
@@ -8,6 +9,7 @@ import { Card, Loading, StatusBadge, td, th } from "../components/ui";
 import { ago, dbm, RX_LIMIT_DBM } from "../format";
 
 export function OltPage() {
+  const rowLink = useRowLink();
   const { id } = useParams();
   const olt = useQuery({ queryKey: ["olts", id], queryFn: () => api<Olt>(`/olts/${id}`), refetchInterval: 30_000 });
   const pons = useQuery({ queryKey: ["pons", id], queryFn: () => api<Pon[]>(`/olts/${id}/pons`), refetchInterval: 30_000 });
@@ -73,7 +75,7 @@ export function OltPage() {
               {pons.data?.map((p) => {
                 const down = p.onus_total > 0 && p.onus_online === 0;
                 return (
-                  <tr key={p.id}>
+                  <tr key={p.id} className={rowLinkClass} {...rowLink(`/pons/${p.id}`)}>
                     <td className={`${td} font-medium`}>
                       <Link to={`/pons/${p.id}`} className="hover:underline">
                         {p.name}

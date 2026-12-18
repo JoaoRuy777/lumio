@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { rowLinkClass, useRowLink } from "../components/rowLink";
 import { api, query, type OltList, type Onu, type Page } from "../api";
 import { Card, EmptyState, inputClass, Loading, Pager, td, th } from "../components/ui";
 import { ago, dbm, kindLabel, RX_LIMIT_DBM } from "../format";
@@ -18,6 +19,7 @@ export function OnuState({ online }: { online: boolean | null }) {
 }
 
 export function OnusPage() {
+  const rowLink = useRowLink();
   const [params, setParams] = useSearchParams();
   const filters = {
     olt_id: params.get("olt_id"),
@@ -127,7 +129,7 @@ export function OnusPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {data.items.map((o) => (
-                    <tr key={o.id} className="hover:bg-slate-50">
+                    <tr key={o.id} className={rowLinkClass} {...rowLink(`/onus/${o.id}`)}>
                       <td className={td}>
                         <Link to={`/onus/${o.id}`} className="font-mono text-xs font-medium text-brand-700 hover:underline">
                           {o.serial ?? "—"}

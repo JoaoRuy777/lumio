@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
+import { rowLinkClass, useRowLink } from "../components/rowLink";
 import { api, type AtRiskOnu } from "../api";
 import {
   Card,
@@ -23,6 +24,7 @@ export function timeToLimit(days: number): string {
 
 /** Todas as ONUs com sinal piorando (devem passar do limite de alarme em até 7 dias). */
 export function SignalTrendPage() {
+  const rowLink = useRowLink();
   const risk = useQuery({
     queryKey: ["at-risk"],
     queryFn: () => api<AtRiskOnu[]>("/onus-at-risk"),
@@ -150,7 +152,7 @@ export function SignalTrendPage() {
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.onu_id} className="border-t border-slate-100">
+                  <tr key={r.onu_id} className={`border-t border-slate-100 ${rowLinkClass}`} {...rowLink(`/onus/${r.onu_id}`)}>
                     <td className={td}>
                       <b
                         className={

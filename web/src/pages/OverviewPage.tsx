@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useMemo, type ReactNode } from "react";
 import { Link } from "react-router";
+import { rowLinkClass, useRowLink } from "../components/rowLink";
 import {
   api,
   query,
@@ -89,6 +90,7 @@ function Kpi({
 }
 
 export function OverviewPage() {
+  const rowLink = useRowLink();
   const today = useMemo(() => {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
@@ -388,7 +390,8 @@ export function OverviewPage() {
               return (
                 <li
                   key={o.id}
-                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(8rem,1fr)_auto_minmax(10rem,2fr)_auto]"
+                  {...rowLink(`/olts/${o.id}`)}
+                  className={`${rowLinkClass} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(8rem,1fr)_auto_minmax(10rem,2fr)_auto]`}
                 >
                   <Link
                     to={`/olts/${o.id}`}
@@ -431,7 +434,8 @@ export function OverviewPage() {
             {ponHealth.data.map((p) => (
               <li
                 key={p.pon_id}
-                className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
+                {...rowLink(`/pons/${p.pon_id}`)}
+                className={`${rowLinkClass} flex flex-wrap items-center justify-between gap-2 px-4 py-2`}
               >
                 <Link
                   to={`/pons/${p.pon_id}`}
@@ -477,7 +481,8 @@ export function OverviewPage() {
             {risk.data.slice(0, 6).map((r) => (
               <li
                 key={r.onu_id}
-                className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
+                {...rowLink(`/onus/${r.onu_id}`)}
+                className={`${rowLinkClass} flex flex-wrap items-center justify-between gap-2 px-4 py-2`}
               >
                 <Link to={`/onus/${r.onu_id}`} className="hover:underline">
                   <span className="font-mono text-xs">{r.serial}</span> ·{" "}
