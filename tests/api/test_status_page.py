@@ -153,3 +153,29 @@ async def test_alteracao_fica_na_auditoria(client, rede):
     audit = (await client.get("/api/audit-log", headers=rede["h"], params={"category": "status_page"})).json()
     [e] = audit["items"]
     assert e["action_label"] == "Alterou a página pública de status" and e["details"]["slug"] == "fibrasul"
+
+
+async def test_muitas_olts_caindo_juntas_e_o_monitoramento_nao_a_rede(client, rede, pool):
+    """3 OLTs sem resposta no mesmo minuto: caminho até as OLTs, fica fora da página. 2 continuam."""
+    await ligar(client, rede["h"])
+    tid = rede["tid"]
+    outras = [await pool.fetchval("INSERT INTO olts (tenant_id, name, host) VALUES ($1, $2, $3) RETURNING id",
+                                  tid, f"OLT-{i}", f"10.0.1.{i}") for i in range(2)]
+    agora = datetime.now(timezone.utc)
+
+    async def queda(olt, start, end):
+        await pool.execute(
+            "INSERT INTO alarms (tenant_id, olt_id, kind, severity, dedup_key, source, status, event_ts, "
+            "first_seen_at, last_seen_at, cleared_at, created_at) "
+            "VALUES ($1, $2, 'olt_unreachable', 'critical', gen_random_uuid()::text, 'poll', 'cleared', $3, $3, $3, $4, $3)",
+            tid, olt, start, end)
+
+    # ontem: as 3 OLTs juntas (some); hoje cedo: 2 juntas (aparece)
+    ontem = agora - timedelta(days=1)
+    for i, olt in enumerate([rede["olt"], *outras]):
+        await queda(olt, ontem + timedelta(seconds=30 * i), ontem + timedelta(minutes=8))
+    cedo = agora - timedelta(hours=5)
+    await queda(rede["olt"], cedo, cedo + timedelta(minutes=10))
+    await queda(outras[0], cedo + timedelta(seconds=20), cedo + timedelta(minutes=10))
+    body = (await client.get("/api/public/status/fibrasul")).json()
+    assert [h["since"][:16] for h in body["history"]] == [cedo.isoformat()[:16]] * 2
