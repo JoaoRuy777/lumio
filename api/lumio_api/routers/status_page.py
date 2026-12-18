@@ -1,5 +1,7 @@
 """Página pública de status: o cliente final vê se há interrupção no bairro dele.
 
+O que sai daqui é só o que a função lumio_public_status libera (migrações 0012 e 0029).
+
 - GET  /public/status/{slug}  sem login; só o que a função lumio_public_status libera
 - GET  /status-page           dono: se está ligada e qual o endereço
 - PUT  /status-page           dono: liga/desliga e troca o endereço
@@ -28,26 +30,36 @@ SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$")
 PUBLIC_CACHE = "public, max-age=30, s-maxage=30"
 
 
+class StatusArea(BaseModel):
+    """Lugar atendido: bairro com a cidade. Os incidentes apontam para cá pelo id."""
+    id: int
+    city: str | None
+    district: str
+
+
 class StatusIncident(BaseModel):
     kind: Literal["pon_fiber_cut", "olt_unreachable"]
     since: datetime
     until: datetime | None = None
-    districts: list[str]
+    ack_at: datetime | None = None       # quando a equipe assumiu (aberto)
+    places: list[int]
 
 
 class StatusMaintenance(BaseModel):
     starts_at: datetime
     ends_at: datetime
     in_progress: bool
-    districts: list[str]
+    places: list[int]
 
 
 class PublicStatus(BaseModel):
     name: str
     updated_at: datetime
-    incidents: list[StatusIncident]
-    maintenance: list[StatusMaintenance]
-    history: list[StatusIncident]
+    monitored_since: datetime | None     # antes disso não há histórico, nem "tudo normal"
+    areas: list[StatusArea]
+    incidents: list[StatusIncident]      # em aberto há 5 min ou mais
+    maintenance: list[StatusMaintenance]  # em andamento ou nos próximos 7 dias
+    history: list[StatusIncident]        # resolvidos nos últimos 30 dias, que duraram 5 min ou mais
 
 
 class StatusPageSettings(BaseModel):
