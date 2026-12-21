@@ -61,19 +61,18 @@ export function trimmedCorners(points: [number, number][]): [number, number][] {
   ];
 }
 
-/** Bairros da lista: agrupados pela relação do provedor (em geral, os bairros de cada OLT) e, no fim, os outros. */
-export function districtOptions(districts: string[], groups: Record<string, string[]> | undefined): { group: string | null; items: string[] }[] {
+/** Bairros da lista. Cidade com relação de bairros do provedor: só os bairros dela, agrupados pelo grupo
+ * (em geral a OLT); flat = sem os grupos (com uma OLT escolhida). Cidade sem relação: todos os bairros. */
+export function districtOptions(
+  districts: string[],
+  groups: Record<string, string[]> | undefined,
+  flat = false,
+): { group: string | null; items: string[] }[] {
   const byGroup = new Map<string, string[]>();
-  const rest: string[] = [];
-  for (const d of districts) {
-    const gs = groups?.[d];
-    if (!gs?.length) rest.push(d);
-    for (const g of gs ?? []) byGroup.set(g, [...(byGroup.get(g) ?? []), d]);
-  }
-  if (!byGroup.size) return [{ group: null, items: districts }];
-  const out = [...byGroup.entries()].map(([group, items]) => ({ group, items }));
-  if (rest.length) out.push({ group: "Outros bairros", items: rest });
-  return out;
+  for (const d of districts) for (const g of groups?.[d] ?? []) byGroup.set(g, [...(byGroup.get(g) ?? []), d]);
+  if (!groups || !Object.keys(groups).length) return [{ group: null, items: districts }];
+  if (flat) return [{ group: null, items: districts.filter((d) => groups[d]?.length) }];
+  return [...byGroup.entries()].map(([group, items]) => ({ group, items }));
 }
 
 /** Mapa de uma cidade (ou da rede toda, no provedor sem cidades): filtros, modos e listas. */
@@ -371,7 +370,7 @@ function NetworkView({ city, cities, onCity }: { city: MapCity | null; cities: M
                 onChange={(e) => setDistrict(e.target.value)}
               >
                 <option value="">Todos os bairros</option>
-                {districtOptions(districts, olt ? undefined : raw.districtGroups).map(({ group, items }) =>
+                {districtOptions(districts, raw.districtGroups, !!olt).map(({ group, items }) =>
                   group === null ? (
                     items.map((d) => (
                       <option key={d} value={d}>
@@ -630,8 +629,9 @@ function DistrictRelationEditor({ city, onClose }: { city: string; onClose: () =
       >
         <p className="text-sm text-slate-600">
           Cole a relação da planilha: o nome da OLT e o primeiro bairro na mesma linha, os outros bairros dela nas
-          linhas de baixo, recuados. A lista de bairros do mapa passa a usar esses nomes, agrupados por OLT; grafias
-          diferentes no cadastro ("Jd.", sem acento, nome cortado) caem no bairro certo. Sem relação, os bairros saem do
+          linhas de baixo, recuados. A lista de bairros do mapa passa a ter só esses bairros, agrupados por OLT (os
+          clientes de outros bairros continuam no mapa); grafias diferentes no cadastro ("Jd.", sem acento, nome
+          cortado) caem no bairro certo. Sem relação, os bairros saem do
           cadastro, conferidos pela localização dos clientes.
         </p>
         {list.isPending ? (

@@ -94,9 +94,9 @@ describe("mapa de calor por bairro", () => {
     renderWithQuery(<MapPage />, { route: "/?cidade=Mar%C3%ADlia" });
     const select = await screen.findByRole("combobox", { name: "Filtrar por bairro" });
     const groups = within(select).getAllByRole("group");
-    expect(groups.map((g) => g.getAttribute("label"))).toEqual(["CENTRO 2", "MACUL", "Outros bairros"]);
+    expect(groups.map((g) => g.getAttribute("label"))).toEqual(["CENTRO 2", "MACUL"]);
     expect(within(groups[0]).getAllByRole("option").map((o) => o.textContent)).toEqual(["Jardim Cristo Rei", "Palmital"]);
-    expect(within(groups[2]).getAllByRole("option").map((o) => o.textContent)).toEqual(["Vila Maria"]);
+    expect(within(select).queryByRole("option", { name: "Vila Maria" })).toBeNull();     // fora da relação: escondido
 
     await userEvent.click(screen.getByRole("button", { name: "Mapa de calor" }));
     await screen.findByText("23 quedas nos últimos 7 dias");
@@ -106,6 +106,20 @@ describe("mapa de calor por bairro", () => {
         "?layer=outages&days=7&city=Mar%C3%ADlia&district=Palmital",
       ),
     );
+  });
+});
+
+describe("lista de bairros", () => {
+  it("com relação, só os bairros dela; com a OLT escolhida, sem os grupos; sem relação, todos", async () => {
+    const { districtOptions } = await import("../pages/MapPage");
+    const all = ["Jardim Cristo Rei", "Palmital", "Vila Maria"];
+    const groups = { Palmital: ["CENTRO 2"], "Jardim Cristo Rei": ["CENTRO 2", "MACUL"] };
+    expect(districtOptions(all, groups)).toEqual([
+      { group: "CENTRO 2", items: ["Jardim Cristo Rei", "Palmital"] },
+      { group: "MACUL", items: ["Jardim Cristo Rei"] },
+    ]);
+    expect(districtOptions(all, groups, true)).toEqual([{ group: null, items: ["Jardim Cristo Rei", "Palmital"] }]);
+    expect(districtOptions(all, {})).toEqual([{ group: null, items: all }]);
   });
 });
 
