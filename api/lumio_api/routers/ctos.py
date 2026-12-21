@@ -11,7 +11,8 @@ import time
 import unicodedata
 from collections import OrderedDict
 from datetime import datetime
-from typing import Annotated, Literal
+from difflib import SequenceMatcher
+from typing import Annotated, Literal, NamedTuple
 from uuid import UUID
 
 import asyncpg
@@ -21,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from ..audit import audit
 from ..deps import Admin, TenantDb, User
+from ..mapcity import city_key
 
 log = logging.getLogger("lumio_api.ctos")
 router = APIRouter(tags=["CTOs e viabilidade"])
@@ -389,10 +391,12 @@ async def viability(
 
 
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
+PHOTON = "https://photon.komoot.io/api/"       # mesmo mapa (OpenStreetMap), mas tolera erro de digitação
 VIACEP = "https://viacep.com.br/ws/{cep}/json/"
 UA = {"User-Agent": "Lumio/0.3 (monitoramento de redes GPON)"}
-REGION_MARGIN = 0.05            # ~5 km em volta da rede do provedor
-FAR_DEG = 0.9                   # ~100 km: além disso, não é endereço de cliente deste provedor
+REGION_MARGIN = 0.1             # ~10 km em volta das cidades do provedor
+REGION_MIN_CUSTOMERS = 20       # cidade com menos clientes que isso não estica a região (grafia rara, erro)
+FAR_DEG = 0.9                   # ~100 km além da região: mais longe, não é endereço de cliente deste provedor
 
 # abreviações comuns em endereço (o OpenStreetMap só conhece o nome por extenso)
 ABBREV = [(re.compile(rf"(?<![\w]){a}\.?(?=\s)", re.I), full) for a, full in [
@@ -406,12 +410,47 @@ HOUSE = re.compile(r"(?<![\d-])(\d{1,5})(?![\d-])")
 _cache: OrderedDict[tuple, tuple[float, list[GeoResult]]] = OrderedDict()   # o Nominatim pede cache
 CACHE_TTL_S, CACHE_MAX = 86_400, 500
 
+# o Photon dá o nome do estado; o rótulo usa a sigla
+UF = {"Acre": "AC", "Alagoas": "AL", "Amapá": "AP", "Amazonas": "AM", "Bahia": "BA", "Ceará": "CE",
+      "Distrito Federal": "DF", "Espírito Santo": "ES", "Goiás": "GO", "Maranhão": "MA", "Mato Grosso": "MT",
+      "Mato Grosso do Sul": "MS", "Minas Gerais": "MG", "Pará": "PA", "Paraíba": "PB", "Paraná": "PR",
+      "Pernambuco": "PE", "Piauí": "PI", "Rio de Janeiro": "RJ", "Rio Grande do Norte": "RN",
+      "Rio Grande do Sul": "RS", "Rondônia": "RO", "Roraima": "RR", "Santa Catarina": "SC", "São Paulo": "SP",
+      "Sergipe": "SE", "Tocantins": "TO"}
+
+
+# "Rua 9 de Julho": no mapa o nome é por extenso ("Nove de Julho")
+DAY_WORDS = ["Primeiro", "Dois", "Três", "Quatro", "Cinco", "Seis", "Sete", "Oito", "Nove", "Dez", "Onze", "Doze",
+             "Treze", "Quatorze", "Quinze", "Dezesseis", "Dezessete", "Dezoito", "Dezenove", "Vinte"]
+DAY_WORDS += [f"Vinte e {w}" for w in ["Um", *DAY_WORDS[1:9]]] + ["Trinta", "Trinta e Um"]
+DATE_NAME = re.compile(r"\b([1-9]|[12]\d|3[01])\s*[º°o]?\s+de\s+(janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|"
+                       r"agosto|setembro|outubro|novembro|dezembro)\b", re.I)
+STOPWORDS = {"rua", "avenida", "alameda", "travessa", "praca", "rodovia", "estrada", "das", "dos", "sem", "numero"}
+
 
 def normalize_address(q: str) -> str:
     q = NUMBER_MARK.sub("", " ".join(q.split()))
     for rx, full in ABBREV:
         q = rx.sub(full, q)
-    return q
+    return DATE_NAME.sub(lambda m: f"{DAY_WORDS[int(m.group(1)) - 1]} de {m.group(2).capitalize()}", q)
+
+
+def _words(text: str | None) -> list[str]:
+    return (city_key(text) or "").split()
+
+
+def _matches(query: str, named: str | None, r: dict) -> bool:
+    """O resultado (rua, bairro, cidade) tem as palavras digitadas, aceitando um erro de digitação em cada?
+    Sem isso vem qualquer rua da cidade citada ("Rua Tucurané · Tarumã" para "rua são paulo tarumã")."""
+    wanted = [w for w in _words(query) if len(w) >= 3 and w not in STOPWORDS and w not in (named or "").split()]
+    have = _words(_label(r)[0])
+    return all(any(w == h or (len(w) >= 4 and SequenceMatcher(None, w, h).ratio() >= 0.8) for h in have)
+               for w in wanted)
+
+
+def _city_of(r: dict) -> str | None:
+    a = r.get("address") or {}
+    return a.get("city") or a.get("town") or a.get("village") or a.get("municipality")
 
 
 def _label(r: dict) -> tuple[str, bool]:
@@ -421,23 +460,66 @@ def _label(r: dict) -> tuple[str, bool]:
         return r.get("display_name", ""), False
     street = f"{road}, {a['house_number']}" if a.get("house_number") else road
     district = a.get("suburb") or a.get("neighbourhood") or a.get("city_district") or a.get("quarter")
-    city = a.get("city") or a.get("town") or a.get("village") or a.get("municipality")
+    city = _city_of(r)
     uf = (a.get("ISO3166-2-lvl4") or "").removeprefix("BR-")
     place = f"{city}/{uf}" if city and uf else city or uf
     return " · ".join(x for x in (street, district, place) if x), bool(a.get("house_number"))
 
 
-async def _region(db: asyncpg.Connection) -> tuple[tuple[float, float, float, float] | None, str | None]:
-    """Onde fica a rede do provedor (CTOs e clientes) e a cidade mais comum dos clientes."""
-    box = await db.fetchrow(
-        "SELECT min(lat) a, max(lat) b, min(lon) c, max(lon) d FROM "
-        "(SELECT lat, lon FROM ctos UNION ALL SELECT lat, lon FROM customers WHERE lat IS NOT NULL) x")
-    city = await db.fetchval("SELECT city FROM customers WHERE city IS NOT NULL AND city <> '' "
-                             "GROUP BY city ORDER BY count(*) DESC LIMIT 1")
-    if box["a"] is None:
-        return None, city
+def _from_photon(f: dict) -> dict:
+    """Resultado do Photon (GeoJSON) no formato do Nominatim, para o mesmo rótulo."""
+    p = f.get("properties") or {}
+    lon, lat = f["geometry"]["coordinates"]
+    road = p.get("street") or (p.get("name") if p.get("osm_key") == "highway" else None)
+    uf = UF.get(p.get("state") or "")
+    address = {"road": road, "house_number": p.get("housenumber"), "suburb": p.get("district"),
+               "city": p.get("city") or (p.get("name") if p.get("type") == "city" else None),
+               "ISO3166-2-lvl4": f"BR-{uf}" if uf else None}
+    display = ", ".join(x for x in (p.get("name"), p.get("city"), p.get("state")) if x)
+    return {"lat": lat, "lon": lon, "display_name": display, "address": {k: v for k, v in address.items() if v}}
+
+
+class Region(NamedTuple):
+    box: tuple[float, float, float, float] | None     # viewbox: oeste, norte, leste, sul
+    city: str | None                                  # cidade com mais clientes
+    cities: dict[str, tuple[float, float]]            # chave (mapcity.city_key) -> centro
+
+
+async def _region(db: asyncpg.Connection) -> Region:
+    """Onde fica a rede do provedor: o centro (mediana) de cada cidade com clientes.
+
+    Não usa o mínimo e o máximo das coordenadas: basta um cliente geocodificado no Japão para a
+    "região" virar o planeta. Sem cidades no cadastro, usa as CTOs e clientes sem os 2% das pontas."""
+    rows = await db.fetch(
+        "SELECT city, count(*) n, percentile_cont(0.5) WITHIN GROUP (ORDER BY lat) lat, "
+        "percentile_cont(0.5) WITHIN GROUP (ORDER BY lon) lon FROM customers "
+        "WHERE city IS NOT NULL AND city <> '' GROUP BY city ORDER BY n DESC")
+    city = rows[0]["city"] if rows else None
+    cities: dict[str, tuple[float, float]] = {}
+    for r in rows:
+        k = city_key(r["city"])
+        if k and k not in cities and r["n"] >= REGION_MIN_CUSTOMERS and r["lat"] is not None:
+            cities[k] = (r["lat"], r["lon"])
+    if cities:
+        lats, lons = [c[0] for c in cities.values()], [c[1] for c in cities.values()]
+        a, b, c, d = min(lats), max(lats), min(lons), max(lons)
+    else:
+        box = await db.fetchrow(
+            "SELECT percentile_cont(0.02) WITHIN GROUP (ORDER BY lat) a, percentile_cont(0.98) WITHIN GROUP (ORDER BY lat) b, "
+            "percentile_cont(0.02) WITHIN GROUP (ORDER BY lon) c, percentile_cont(0.98) WITHIN GROUP (ORDER BY lon) d FROM "
+            "(SELECT lat, lon FROM ctos UNION ALL SELECT lat, lon FROM customers WHERE lat IS NOT NULL) x")
+        if box["a"] is None:
+            return Region(None, city, {})
+        a, b, c, d = box["a"], box["b"], box["c"], box["d"]
     m = REGION_MARGIN
-    return (box["c"] - m, box["b"] + m, box["d"] + m, box["a"] - m), city    # viewbox: oeste, norte, leste, sul
+    return Region((c - m, b + m, d + m, a - m), city, cities)
+
+
+def _named_city(text: str, cities: dict[str, tuple[float, float]]) -> str | None:
+    """A cidade do provedor citada no texto ("rua x 300 garca" -> "garca"); havendo duas, a última."""
+    t = f" {city_key(text) or ''} "
+    found = [(t.rfind(f" {k} "), k) for k in cities if f" {k} " in t]
+    return max(found)[1] if found else None
 
 
 @router.get("/geocode", response_model=list[GeoResult], summary="Procura um endereço (OpenStreetMap) para a viabilidade")
@@ -445,15 +527,17 @@ async def geocode(
     user: User, db: TenantDb, request: Request,
     q: Annotated[str, Query(min_length=3, max_length=200, description="endereço ou CEP")],
 ) -> list[GeoResult]:
-    """Procura primeiro perto da rede do provedor (e na cidade dos clientes), depois no Brasil.
-    Aceita abreviações (Av., R., Pça.) e CEP (pelo ViaCEP, mantendo o número digitado)."""
+    """Procura primeiro nas cidades do provedor, depois com o Photon (tolera erro de digitação e falta
+    de vírgula), depois no Brasil. Aceita abreviações (Av., R., Pça.) e CEP (pelo ViaCEP, mantendo o
+    número digitado). Se o texto cita uma cidade do provedor, só resultados dela."""
     transport = getattr(request.app.state, "geo_transport", None)      # testes: serviço falso
-    region, city = await _region(db)
+    region = await _region(db)
     text = normalize_address(q)
-    key = (region, city, text.lower())
+    key = (region.box, region.city, text.lower())
     hit = _cache.get(key)
     if hit and time.monotonic() - hit[0] < CACHE_TTL_S:
         return hit[1]
+    failed: list[str] = []                  # serviços que não responderam (o Nominatim limita a 1 por segundo)
     try:
         async with httpx.AsyncClient(timeout=8, transport=transport, headers=UA) as http:
             if m := CEP.search(text):
@@ -464,30 +548,62 @@ async def geocode(
                     return []
                 parts = [cep.get("logradouro"), number and number.group(1), cep.get("localidade"), cep.get("uf")]
                 text = ", ".join(x for x in parts if x)
+            named = _named_city(text, region.cities)
+
+            def keep(rows: list[dict], query: str) -> list[dict]:
+                """Só o que tem as palavras digitadas e, se o texto cita uma cidade do provedor, só dela
+                (o pino em Lins para "rua 9 de julho garça" engana mais que "não encontrado")."""
+                return [r for r in rows if _matches(query, named, r)
+                        and (named is None or city_key(_city_of(r)) == named)]
 
             async def search(query: str, bounded: bool) -> list[dict]:
+                if "nominatim" in failed:
+                    return []
                 params = {"q": query, "format": "jsonv2", "countrycodes": "br", "limit": 8, "addressdetails": 1,
                           "accept-language": "pt-BR"}
-                if region:
-                    params["viewbox"] = ",".join(f"{v:.5f}" for v in region)
+                if region.box:
+                    params["viewbox"] = ",".join(f"{v:.5f}" for v in region.box)
                     if bounded:
                         params["bounded"] = 1
-                r = await http.get(NOMINATIM, params=params)
-                if r.status_code != 200:
-                    raise httpx.HTTPStatusError(str(r.status_code), request=r.request, response=r)
-                return r.json()
+                try:
+                    r = await http.get(NOMINATIM, params=params)
+                    r.raise_for_status()
+                    return keep(r.json(), query)
+                except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+                    log.warning("busca no Nominatim falhou: %s", type(e).__name__)
+                    failed.append("nominatim")
+                    return []
 
-            rows = await search(text, bounded=True) if region else []
-            if not rows and city and city.lower() not in text.lower():
-                rows = await search(f"{text}, {city}", bounded=False)
+            async def photon(query: str) -> list[dict]:
+                """Só dentro da região, puxando para a cidade citada."""
+                w, n, e, s = region.box
+                lat, lon = region.cities.get(named) or ((n + s) / 2, (w + e) / 2)
+                params = {"q": query, "limit": 8, "bbox": f"{w:.5f},{s:.5f},{e:.5f},{n:.5f}",
+                          "lat": f"{lat:.5f}", "lon": f"{lon:.5f}"}
+                try:
+                    r = await http.get(PHOTON, params=params)
+                    r.raise_for_status()
+                    return keep([_from_photon(f) for f in r.json().get("features", []) if f.get("geometry")], query)
+                except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+                    log.warning("busca no Photon falhou: %s", type(e).__name__)
+                    failed.append("photon")
+                    return []
+
+            rows = await search(text, bounded=True) if region.box else []
+            if not rows and region.box:         # o Photon acha "Barão de Rio Branco 300 Garça" (é "do", sem vírgula)
+                rows = await photon(text)
+            if not rows and region.city and not named:
+                rows = await search(f"{text}, {region.city}", bounded=False)
             if not rows:
                 rows = await search(text, bounded=False)
-                if region:                      # no Brasil todo: só o que fica a até ~100 km da rede
-                    w, n, e, so = region
-                    clat, clon = (n + so) / 2, (w + e) / 2
-                    rows = [r for r in rows if abs(float(r["lat"]) - clat) < FAR_DEG and abs(float(r["lon"]) - clon) < FAR_DEG]
-    except (httpx.HTTPError, ValueError) as e:
+                if region.box:                  # no Brasil todo: só o que fica a até ~100 km da região
+                    w, n, e, s = region.box
+                    rows = [r for r in rows if s - FAR_DEG < float(r["lat"]) < n + FAR_DEG
+                            and w - FAR_DEG < float(r["lon"]) < e + FAR_DEG]
+    except (httpx.HTTPError, ValueError) as e:  # ViaCEP
         log.warning("geocodificação falhou: %s", type(e).__name__)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "busca de endereço fora do ar; clique no mapa")
+    if not rows and "nominatim" in failed:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "busca de endereço fora do ar; clique no mapa")
 
     out: list[GeoResult] = []
@@ -500,7 +616,8 @@ async def geocode(
         out.append(GeoResult(label=label, lat=float(r["lat"]), lon=float(r["lon"]), precise=precise))
     out.sort(key=lambda g: not g.precise)       # com o número primeiro (sort estável mantém a ordem do resto)
     out = out[:5]
-    _cache[key] = (time.monotonic(), out)
-    while len(_cache) > CACHE_MAX:
-        _cache.popitem(last=False)
+    if not failed:                              # resposta parcial não fica 24 h no cache
+        _cache[key] = (time.monotonic(), out)
+        while len(_cache) > CACHE_MAX:
+            _cache.popitem(last=False)
     return out

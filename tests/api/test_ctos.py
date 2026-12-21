@@ -135,6 +135,8 @@ async def test_busca_endereco(app, client, net):
     calls = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "photon.komoot.io":                    # reserva: aqui não acha nada
+            return httpx.Response(200, json={"features": []})
         p = dict(request.url.params)
         calls.append(p)
         assert p["countrycodes"] == "br" and "Lumio" in request.headers["user-agent"]
@@ -160,6 +162,8 @@ async def test_busca_endereco(app, client, net):
     assert [c.get("bounded") for c in calls] == ["1", None]
 
     def far(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "photon.komoot.io":
+            return httpx.Response(200, json={"features": []})
         if request.url.params.get("bounded"):
             return httpx.Response(200, json=[])
         return httpx.Response(200, json=[osm("Rua Nove de Julho", -3.47, -39.56, city="Itapipoca", uf="CE"),
@@ -184,6 +188,69 @@ async def test_busca_endereco(app, client, net):
 
     app.state.geo_transport = httpx.MockTransport(lambda r: httpx.Response(503))
     assert (await client.get("/api/geocode", headers=net["headers"], params={"q": "rua x"})).status_code == 503
+
+
+def photon(name, lat, lon, city, street=None, number=None, osm_key="highway"):
+    props = {"name": name, "osm_key": osm_key, "city": city, "state": "São Paulo", "district": "Centro"}
+    if street:
+        props |= {"street": street, "housenumber": number}
+    return {"geometry": {"coordinates": [lon, lat]}, "properties": props}
+
+
+async def test_busca_endereco_na_regiao_das_cidades(app, client, pool):
+    """A região é o centro das cidades dos clientes (um cliente "no Japão" não a estica); o Photon
+    acha o que o Nominatim não acha; resultados de outra cidade ou sem as palavras digitadas saem."""
+    from lumio_api.routers import ctos as ctos_router
+    ctos_router._cache.clear()
+    h = await signup(client, company="Provedor Mapa")
+    tid = await pool.fetchval("SELECT id FROM tenants WHERE name = 'Provedor Mapa'")
+    pts = [("Marília", -22.216, -49.956)] * 25 + [("Garça", -22.212, -49.658)] * 25
+    pts += [("Marília", 52.3, 138.6), ("Tóquio", 35.6, 139.7)]      # coordenadas erradas no cadastro
+    for i, (city, lat, lon) in enumerate(pts):
+        await pool.execute("INSERT INTO customers (tenant_id, onu_serial, name, city, lat, lon) "
+                           "VALUES ($1, $2, 'x', $3, $4, $5)", tid, f"HWTC{i:08d}", city, lat, lon)
+    nominatim, photons = [], []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        p = dict(request.url.params)
+        if request.url.host == "photon.komoot.io":
+            photons.append(p)
+            w, s, e, n = map(float, p["bbox"].split(","))
+            assert -50.1 < w < -49.9 and -49.6 < e < -49.5 and -22.4 < s < -22.2 and -22.2 < n < -22.0
+            assert (p["lat"], p["lon"]) == ("-22.21200", "-49.65800")          # puxa para Garça, citada
+            return httpx.Response(200, json={"features": [
+                photon("Rua Barão do Rio Branco", -22.21, -49.66, "Garça"),
+                photon("Câmara Municipal de Garça", -22.21, -49.66, "Garça", osm_key="amenity"),
+                photon("Rua Barão do Rio Branco", -22.22, -49.95, "Marília")]})
+        nominatim.append(p)
+        w, n, e, s = map(float, p["viewbox"].split(","))
+        assert -50.1 < w < -49.9 and -49.6 < e < -49.5 and -22.2 < n < -22.0 and -22.4 < s < -22.2
+        if p.get("bounded"):                    # só acha a rua em Marília: Garça foi citada, então não serve
+            return httpx.Response(200, json=[osm("Rua Barão do Rio Branco", -22.22, -49.95)])
+        return httpx.Response(200, json=[osm("Rua Barão do Rio Branco", -21.67, -49.75, city="Lins")])
+
+    app.state.geo_transport = httpx.MockTransport(handler)
+    found = await client.get("/api/geocode", headers=h, params={"q": "R. Barão de Rio Branco 300 Garça"})
+    assert found.status_code == 200, found.text
+    assert [g["label"] for g in found.json()] == ["Rua Barão do Rio Branco · Centro · Garça/SP"]
+    assert len(photons) == 1 and [c.get("bounded") for c in nominatim] == ["1"]   # o Photon achou: para aí
+
+    # Nominatim fora (limite de uso): o Photon responde sozinho, e a resposta não fica no cache
+    def limited(request: httpx.Request) -> httpx.Response:
+        return handler(request) if request.url.host == "photon.komoot.io" else httpx.Response(429)
+
+    app.state.geo_transport = httpx.MockTransport(limited)
+    found = await client.get("/api/geocode", headers=h, params={"q": "rua barao rio branco garca"})
+    assert [g["label"] for g in found.json()] == ["Rua Barão do Rio Branco · Centro · Garça/SP"]
+    assert not any("barao rio branco" in k[2] for k in ctos_router._cache)
+
+
+def test_endereco_por_extenso():
+    from lumio_api.routers.ctos import normalize_address
+    assert normalize_address("R. 9 de julho, nº 50") == "Rua Nove de Julho, 50"
+    assert normalize_address("av 1º de maio 10") == "Avenida Primeiro de Maio 10"
+    assert normalize_address("rua 25 de março") == "rua Vinte e Cinco de Março"
+    assert normalize_address("rua 32 de julho") == "rua 32 de julho"           # não é data
 
 
 async def test_outro_provedor_nao_ve_ctos_e_operador_nao_importa(client, net):
