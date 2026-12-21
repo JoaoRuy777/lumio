@@ -28,6 +28,9 @@ services:
   postgres:
     <<: *restart
     ports: !reset []
+    # memória compartilhada das consultas paralelas: os 64 MB padrão do Docker esgotavam
+    # ("could not resize shared memory segment ... No space left on device")
+    shm_size: 256mb
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
 
