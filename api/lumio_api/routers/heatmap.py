@@ -134,6 +134,10 @@ async def heatmap(
     pon: Annotated[str | None, Query(max_length=40)] = None,
     district: Annotated[str | None, Query(max_length=120)] = None,
 ) -> HeatOut:
+    # Sem consulta paralela: os workers trocam dados pela memória compartilhada do Postgres (/dev/shm,
+    # 64 MB no Docker), e a junção das quedas com os alarmes a esgotava ("No space left on device").
+    # Num processo só leva ~0,4 s com 58 mil quedas na semana.
+    await db.execute("SET LOCAL max_parallel_workers_per_gather = 0")
     scope = None
     if city or olt or pon or district:
         scope = Scope(await _map_base(db, request, user.tenant_id), city, olt, pon, district)
