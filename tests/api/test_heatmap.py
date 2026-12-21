@@ -81,3 +81,55 @@ async def test_linha_do_tempo(client, net, pool):
     other = await signup(client, company="Provedor B", email="admin@b.com.br")
     assert (await client.get("/api/map/timeline", headers=other)).json()["outages"] == []
     assert (await client.get("/api/map/timeline", headers=net["headers"], params={"hours": 500})).status_code == 422
+
+
+async def test_calor_e_bairros_so_do_pedaco_filtrado(client, net, pool, monkeypatch):
+    """Filtrando por bairro, o mapa de calor é só daquele bairro (antes vinha a cidade toda). Os
+    bairros saem da relação do provedor (por OLT) e as grafias do cadastro caem no mesmo nome."""
+    from lumio_api import mapcity
+
+    from .test_attendance import second_user
+    monkeypatch.setattr(mapcity, "MIN_CUSTOMERS", 3)
+    await setup_ctos(client, net)
+    # PON 0/1/1: B0-B3 no Palmital (perto da CTO-B1), B4-B7 no Cristo Rei (B7 sem coordenada: vai pela CTO)
+    spell = ["Palmital", "PALMITAL", "Jd. Palmital", "Palmital", "Jardim Cristo Rei", "jardim cristo rey",
+             "Jardim Cristo Rei", "Jd Cristo Rei"]
+    for i, d in enumerate(spell):
+        lat = -22.2300 if i < 4 else -22.2450
+        await pool.execute("UPDATE customers SET district = $1, city = 'Marília', lat = $2, lon = -49.94 "
+                           "WHERE name = $3", d, None if i == 7 else lat, f"Cliente B{i}")
+    await pool.execute("UPDATE customers SET district = 'Centro', city = 'Marília', lat = -22.21, lon = -49.94 "
+                       "WHERE name LIKE 'Cliente A%'")
+
+    relation = "CENTRO 2     PALMITAL\n    JARDIM CRISTO REI\nCENTRO 1     CENTRO\n    FRAGATA\n"
+    _, operator = await second_user(client, net)
+    body = {"city": "Marília", "text": relation}
+    assert (await client.put("/api/map/districts", headers=operator, json=body)).status_code == 403
+    saved = await client.put("/api/map/districts", headers=net["headers"], json=body)
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["groups"], saved.json()["districts"]) == (2, 4)
+    [listed] = await get(client, net, "/map/districts")
+    assert listed["city"] == "Marília" and listed["text"].splitlines()[:2] == ["CENTRO 2\tPALMITAL", "\tJARDIM CRISTO REI"]
+
+    m = await get(client, net, "/map", city="Marília")
+    from .test_customers import decode_map
+    names = {c["name"]: c["district"] for c in decode_map(m["customers"])}
+    assert {names[f"Cliente B{i}"] for i in range(4)} == {"Palmital"}
+    assert {names[f"Cliente B{i}"] for i in range(4, 7)} == {"Jardim Cristo Rei"}
+    assert m["district_groups"] == {"Palmital": ["CENTRO 2"], "Jardim Cristo Rei": ["CENTRO 2"], "Centro": ["CENTRO 1"]}
+
+    await net["fiber_cut"]()                        # as 8 ONUs da PON 0/1/1 caem
+    whole = await get(client, net, "/map/heat", layer="outages")
+    assert whole["total"] == 8
+    pal = await get(client, net, "/map/heat", layer="outages", city="Marília", district="Palmital")
+    assert pal["total"] == 4 and {p["lat"] for p in pal["points"]} == {-22.23}
+    cristo = await get(client, net, "/map/heat", layer="outages", city="Marília", district="Jardim Cristo Rei")
+    assert cristo["total"] == 4 and len(cristo["points"]) == 4        # B7, sem coordenada, pela CTO e pela grafia
+    assert (await get(client, net, "/map/heat", layer="outages", city="Marília", district="Centro"))["total"] == 0
+    occ = await get(client, net, "/map/heat", layer="occupancy", city="Marília", district="Centro")
+    assert {h["label"] for h in occ["hotspots"]} == {"CTO CTO-A1", "CTO CTO-A2"}
+
+    # apagar a relação: os bairros continuam com um nome só, sem os grupos
+    gone = await client.put("/api/map/districts", headers=net["headers"], json={"city": "Marília", "text": ""})
+    assert gone.status_code == 200 and await get(client, net, "/map/districts") == []
+    assert (await get(client, net, "/map", city="Marília"))["district_groups"] == {}

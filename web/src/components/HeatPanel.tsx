@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { api, type HeatData, type HeatLayerName } from "../api";
+import { api, type HeatData, type HeatLayerName, type HeatScope } from "../api";
 import { HEAT_GRADIENTS } from "./heatLayer";
 import { Card } from "./ui";
 
@@ -11,10 +11,13 @@ export const HEAT_LAYERS: { id: HeatLayerName; label: string; hint: string }[] =
 ];
 const PERIODS = [7, 30, 90];
 
-export function useHeat(on: boolean, layer: HeatLayerName, days: number) {
+/** Mapa de calor só do pedaço filtrado (cidade, OLT, PON, bairro), não da rede toda. */
+export function useHeat(on: boolean, layer: HeatLayerName, days: number, scope: HeatScope = {}) {
+  const q = new URLSearchParams({ layer, days: String(days) });
+  for (const [k, v] of Object.entries(scope)) if (v) q.set(k, v);
   return useQuery({
-    queryKey: ["map", "heat", layer, days],
-    queryFn: () => api<HeatData>(`/map/heat?layer=${layer}&days=${days}`),
+    queryKey: ["map", "heat", layer, days, scope.city ?? "", scope.olt ?? "", scope.pon ?? "", scope.district ?? ""],
+    queryFn: () => api<HeatData>(`/map/heat?${q}`),
     enabled: on,
     refetchInterval: 60_000,
   });

@@ -8,11 +8,13 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
+from .. import mapcity
 from ..deps import TenantDb, User
 from .ctos import fetch_ctos
+from .customers import _map_base
 
 router = APIRouter(tags=["clientes e mapa"])
 
@@ -60,8 +62,8 @@ def _centroid(items: list) -> tuple[float, float]:
 
 
 OUTAGES_SQL = """
-    SELECT coalesce(c.lat, t.lat) AS lat, coalesce(c.lon, t.lon) AS lon, c.cto_id, t.name AS cto_name,
-           o.name AS olt_name, p.name AS pon, count(a.id) AS drops,
+    SELECT c.id::text AS customer_id, c.district, coalesce(c.lat, t.lat) AS lat, coalesce(c.lon, t.lon) AS lon,
+           c.cto_id, t.name AS cto_name, o.name AS olt_name, p.name AS pon, count(a.id) AS drops,
            coalesce(sum(extract(epoch FROM coalesce(a.cleared_at, now()) - a.created_at)) / 60, 0) AS minutes
     FROM customers c
     JOIN onus n ON n.tenant_id = c.tenant_id AND n.serial = c.onu_serial
@@ -76,8 +78,8 @@ OUTAGES_SQL = """
 """
 
 SIGNAL_SQL = """
-    SELECT coalesce(c.lat, t.lat) AS lat, coalesce(c.lon, t.lon) AS lon, c.cto_id, t.name AS cto_name,
-           o.name AS olt_name, p.name AS pon, n.rx_dbm
+    SELECT c.id::text AS customer_id, c.district, coalesce(c.lat, t.lat) AS lat, coalesce(c.lon, t.lon) AS lon,
+           c.cto_id, t.name AS cto_name, o.name AS olt_name, p.name AS pon, n.rx_dbm
     FROM customers c
     JOIN onus n ON n.tenant_id = c.tenant_id AND n.serial = c.onu_serial
     JOIN olts o ON o.id = n.olt_id
@@ -88,14 +90,56 @@ SIGNAL_SQL = """
 """
 
 
-@router.get("/map/heat", response_model=HeatOut, summary="Mapa de calor: quedas, sinal fraco ou ocupação das CTOs")
+class Scope:
+    """O pedaço do mapa filtrado (cidade, OLT, PON, bairro), como o filtro da tela (MapPage, filterMap):
+    os clientes que entram e as CTOs que acompanham."""
+
+    def __init__(self, base, city: str | None, olt: str | None, pon: str | None, district: str | None):
+        key = mapcity.city_key(city) if city else None
+        self.key, self.district, self.districts = key, district, base.districts
+        self.mapped = {r["id"] for r in base.customers}
+        self.customers: set[str] = set()
+        for i, r in enumerate(base.customers):
+            if ((key is None or base.where.customers[i] == key) and (not olt or r["olt_id"] == olt)
+                    and (not pon or r["pon"] == pon) and (not district or base.districts.names[i] == district)):
+                self.customers.add(r["id"])
+        self.cto_city = {t["id"]: k for t, k in zip(base.ctos, base.where.ctos)}
+        self.area = {t["id"] for t, k in zip(base.ctos, base.where.ctos)       # CTOs da cidade, OLT e PON
+                     if (key is None or k == key) and (not olt or t["olt_id"] == olt) and (not pon or t["pon"] == pon)}
+        if district:            # o bairro leva as CTOs dos clientes dele
+            mine = {r["cto_id"] for r in base.customers if r["id"] in self.customers}
+            self.ctos = {t for t in self.area if t in mine}
+        else:
+            self.ctos = self.area
+
+    def has(self, r) -> bool:
+        if r["customer_id"] in self.mapped:
+            return r["customer_id"] in self.customers
+        # sem coordenada (fora do mapa, aparece na CTO): pela CTO e pela grafia do bairro
+        cto = r["cto_id"] and str(r["cto_id"])
+        if not cto or cto not in self.area:
+            return False
+        return not self.district or self.districts.of(self.cto_city.get(cto), r["district"]) == self.district
+
+
+@router.get("/map/heat", response_model=HeatOut, summary="Mapa de calor: quedas, sinal fraco ou ocupação das CTOs",
+            description="Com city, olt, pon ou district, só esse pedaço do mapa (como os filtros do mapa da rede; "
+                        "district é o nome do bairro como vem no /map).")
 async def heatmap(
-    user: User, db: TenantDb,
+    user: User, db: TenantDb, request: Request,
     layer: Layer = "outages",
     days: Annotated[int, Query(ge=1, le=90, description="período das quedas")] = 7,
+    city: Annotated[str | None, Query(max_length=100)] = None,
+    olt: Annotated[str | None, Query(max_length=40)] = None,
+    pon: Annotated[str | None, Query(max_length=40)] = None,
+    district: Annotated[str | None, Query(max_length=120)] = None,
 ) -> HeatOut:
+    scope = None
+    if city or olt or pon or district:
+        scope = Scope(await _map_base(db, request, user.tenant_id), city, olt, pon, district)
+    keep = (lambda rows: [r for r in rows if scope.has(r)]) if scope else (lambda rows: rows)
     if layer == "outages":
-        rows = await db.fetch(OUTAGES_SQL, days)
+        rows = keep(await db.fetch(OUTAGES_SQL, days))
         top = max((r["drops"] for r in rows), default=1)
         points = [HeatPoint(lat=r["lat"], lon=r["lon"], weight=r["drops"] / top) for r in rows]
         groups: dict[tuple[str, str | None], list] = defaultdict(list)
@@ -114,7 +158,7 @@ async def heatmap(
                        total=sum(r["drops"] for r in rows))
 
     if layer == "signal":
-        rows = await db.fetch(SIGNAL_SQL)
+        rows = keep(await db.fetch(SIGNAL_SQL))
         span = SIGNAL_GOOD_DBM - SIGNAL_BAD_DBM
         weak = [(r, min(1.0, (SIGNAL_GOOD_DBM - r["rx_dbm"]) / span)) for r in rows if r["rx_dbm"] < SIGNAL_GOOD_DBM]
         points = [HeatPoint(lat=r["lat"], lon=r["lon"], weight=w) for r, w in weak]
@@ -135,6 +179,8 @@ async def heatmap(
         return HeatOut(layer=layer, days=days, points=points, hotspots=hotspots[:8], total=len(weak))
 
     ctos = await fetch_ctos(db)
+    if scope:
+        ctos = [t for t in ctos if str(t.id) in scope.ctos]
     points = [HeatPoint(lat=t.lat, lon=t.lon, weight=min(1.0, t.used / t.ports)) for t in ctos if t.used]
     ranked = sorted(ctos, key=lambda t: (-(t.used / t.ports), t.free))
     hotspots = [Hotspot(label=f"CTO {t.name}", lat=t.lat, lon=t.lon, value=round(100 * t.used / t.ports),

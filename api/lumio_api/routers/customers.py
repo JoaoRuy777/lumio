@@ -19,7 +19,7 @@ import asyncpg
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
-from .. import mapcity, trend
+from .. import mapcity, mapdistrict, trend
 from ..audit import audit
 from ..db import tenant_tx
 from ..deps import Admin, TenantDb, User, settings
@@ -414,7 +414,21 @@ class MapBase:
     ctos: list[dict]
     olts: list[dict]
     where: mapcity.Assignment
+    districts: mapdistrict.Districts            # bairro de cada cliente, um nome só por bairro (mapdistrict)
     out: dict = field(default_factory=dict)     # respostas prontas: "" (tudo), "cities" ou a chave da cidade
+
+
+async def district_relation(db) -> dict[str, list[mapdistrict.Group]]:
+    """Relação de bairros do provedor: cidade (chave) -> bairros com o grupo de cada um."""
+    out: dict[str, list[mapdistrict.Group]] = {}
+    for r in await db.fetch("SELECT city_key, group_name, district FROM district_groups ORDER BY city_key, position"):
+        out.setdefault(r["city_key"], []).append(mapdistrict.Group(r["group_name"], r["district"]))
+    return out
+
+
+def _places(rows, ctos, olts, relation) -> tuple[mapcity.Assignment, mapdistrict.Districts]:
+    where = mapcity.assign(rows, ctos, olts)
+    return where, mapdistrict.assign(rows, where.customers, relation)
 
 
 async def _build_base(db) -> MapBase:
@@ -442,8 +456,10 @@ async def _build_base(db) -> MapBase:
                            onus_total=o["onus_total"], onus_online=o["onus_online"],
                            open_alarms=o["open_alarms"]).model_dump(mode="json"))
     ctos = await map_cto_rows(db)
-    # Python puro e pesado (meio segundo com 77 mil clientes): fora do laço, a API segue respondendo
-    return MapBase(rows, ctos, olts, await asyncio.to_thread(mapcity.assign, rows, ctos, olts))
+    relation = await district_relation(db)
+    # Python puro e pesado (um segundo com 77 mil clientes): fora do laço, a API segue respondendo
+    where, districts = await asyncio.to_thread(_places, rows, ctos, olts, relation)
+    return MapBase(rows, ctos, olts, where, districts)
 
 
 def _dump(obj) -> bytes:
@@ -452,14 +468,24 @@ def _dump(obj) -> bytes:
 
 def _map_body(base: MapBase, key: str | None) -> bytes:
     """O mapa inteiro (key None) ou só o de uma cidade: clientes e CTOs dela e as OLTs que a atendem."""
+    names = base.districts.names
     if key is None:
         customers, ctos, olts = base.customers, base.ctos, base.olts
     else:
-        customers = [r for r, k in zip(base.customers, base.where.customers) if k == key]
+        mine_idx = [i for i, k in enumerate(base.where.customers) if k == key]
+        customers, names = [base.customers[i] for i in mine_idx], [names[i] for i in mine_idx]
         ctos = [t for t, k in zip(base.ctos, base.where.ctos) if k == key]
         mine = {r["olt_id"] for r in customers} | {t["olt_id"] for t in ctos}
         olts = [o for o in base.olts if o["id"] in mine or base.where.olts.get(o["id"]) == key]
-    return _dump({"olts": olts, "ctos": map_columns(ctos, CTO_PLAIN, CTO_CODED), "customers": map_columns(customers)})
+    cols = map_columns(customers, coded=tuple(c for c in MAP_CODED if c != "district"))
+    index: dict = {}
+    cols["district"] = {"i": [index.setdefault(n, len(index)) for n in names], "v": list(index)}
+    # grupos da relação do provedor (ex.: a OLT) de cada bairro que aparece no mapa
+    prefix = "" if key is None else f"{key}|"
+    groups = {name.split("|", 1)[1]: gs for name, gs in base.districts.groups.items()
+              if name.startswith(prefix) and name.split("|", 1)[1] in index}
+    return _dump({"olts": olts, "ctos": map_columns(ctos, CTO_PLAIN, CTO_CODED), "customers": cols,
+                  "district_groups": groups})
 
 
 def _cities_body(base: MapBase) -> bytes:
@@ -557,6 +583,64 @@ async def network_map(user: User, db: TenantDb, request: Request,
 async def map_cities(user: User, db: TenantDb, request: Request) -> Response:
     base = await _map_base(db, request, user.tenant_id)
     return await _cached(base, "cities", lambda: _cities_body(base))
+
+
+class DistrictRelation(BaseModel):
+    city: str = Field(min_length=1, max_length=100)
+    text: str = Field(max_length=50_000, description="como na planilha: o grupo e o primeiro bairro na mesma "
+                                                     "linha, os outros bairros do grupo nas linhas recuadas")
+
+
+class DistrictRelationOut(BaseModel):
+    city: str
+    text: str
+    groups: int
+    districts: int
+
+
+def _relation_text(groups: list[mapdistrict.Group]) -> str:
+    lines, last = [], None
+    for g in groups:
+        lines.append(f"\t{g.name}" if g.group == last else f"{g.group}\t{g.name}")
+        last = g.group
+    return "\n".join(lines)
+
+
+@router.get("/map/districts", response_model=list[DistrictRelationOut],
+            summary="Relação de bairros do provedor por cidade (ex.: bairros de cada OLT)")
+async def district_relations(user: User, db: TenantDb) -> list[DistrictRelationOut]:
+    rows = await db.fetch("SELECT city_key, min(city) AS city FROM district_groups GROUP BY city_key ORDER BY 2")
+    relation = await district_relation(db)
+    return [DistrictRelationOut(city=r["city"], text=_relation_text(relation[r["city_key"]]),
+                                groups=len({g.group for g in relation[r["city_key"]]}),
+                                districts=len(relation[r["city_key"]])) for r in rows]
+
+
+@router.put("/map/districts", response_model=DistrictRelationOut,
+            summary="Grava a relação de bairros de uma cidade (texto vazio apaga)")
+async def save_district_relation(body: DistrictRelation, user: Admin, db: TenantDb,
+                                 request: Request) -> DistrictRelationOut:
+    key = mapcity.city_key(body.city)
+    if not key:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "cidade inválida")
+    try:
+        groups = mapdistrict.parse_relation(body.text)
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from None
+    if len(groups) > 2000 or any(len(g.group) > 80 or len(g.name) > 120 for g in groups):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "relação grande demais (até 2000 bairros, "
+                                                                   "grupo até 80 letras, bairro até 120)")
+    await db.execute("DELETE FROM district_groups WHERE city_key = $1", key)
+    if groups:
+        await db.executemany(
+            "INSERT INTO district_groups (tenant_id, city_key, city, position, group_name, district) "
+            "VALUES ($1, $2, $3, $4, $5, $6)",
+            [(user.tenant_id, key, body.city.strip(), i, g.group, g.name) for i, g in enumerate(groups)])
+    await audit(db, user.tenant_id, user.user_id, "map.districts", request=request, label=body.city.strip(),
+                details={"groups": len({g.group for g in groups}), "districts": len(groups)})
+    request.app.state.__dict__.get("map_cache", {}).pop(user.tenant_id, None)     # o mapa remonta já
+    return DistrictRelationOut(city=body.city.strip(), text=_relation_text(groups),
+                               groups=len({g.group for g in groups}), districts=len(groups))
 
 
 @router.get("/map/locate", summary="Em que cidade do mapa fica uma CTO ou um chamado")

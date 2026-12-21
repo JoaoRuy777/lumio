@@ -71,3 +71,52 @@ describe("mapa de calor", () => {
     expect(screen.getByLabelText("Mapa da rede")).toHaveTextContent("pontos dos clientes");
   });
 });
+
+describe("mapa de calor por bairro", () => {
+  const city = { name: "Marília", lat: -22.2, lon: -49.9, bounds: [[-22.3, -50], [-22.1, -49.8]], customers: 3, online: 3, offline: 0, low: 0, trend: 0, unknown: 0, ctos: 0, ctos_alert: 0, free_ports: 0, tickets: 0 };
+  const cityMap: MapData = {
+    ...map,
+    customers: [
+      { id: "c1", name: "Ana", state: "online", lat: -22.2, lon: -49.9, district: "Palmital", olt_id: "olt-1" } as Customer,
+      { id: "c2", name: "Bia", state: "online", lat: -22.21, lon: -49.9, district: "Jardim Cristo Rei", olt_id: "olt-1" } as Customer,
+      { id: "c3", name: "Caio", state: "online", lat: -22.22, lon: -49.9, district: "Vila Maria", olt_id: "olt-1" } as Customer,
+    ],
+    districtGroups: { Palmital: ["CENTRO 2"], "Jardim Cristo Rei": ["CENTRO 2", "MACUL"] },
+  };
+
+  it("lista os bairros pela relação de cada OLT e pede o calor só do bairro escolhido", async () => {
+    const calls = mockApi({
+      "GET /map/cities": () => ({ json: { cities: [city, { ...city, name: "Garça" }], customers: 6 } }),
+      "GET /map": () => ({ json: encodeMap(cityMap) }),
+      "GET /map/heat": (_b, url) => ({ json: heat(url.searchParams.get("layer") as HeatData["layer"]) }),
+    });
+    const { MapPage } = await import("../pages/MapPage");
+    renderWithQuery(<MapPage />, { route: "/?cidade=Mar%C3%ADlia" });
+    const select = await screen.findByRole("combobox", { name: "Filtrar por bairro" });
+    const groups = within(select).getAllByRole("group");
+    expect(groups.map((g) => g.getAttribute("label"))).toEqual(["CENTRO 2", "MACUL", "Outros bairros"]);
+    expect(within(groups[0]).getAllByRole("option").map((o) => o.textContent)).toEqual(["Jardim Cristo Rei", "Palmital"]);
+    expect(within(groups[2]).getAllByRole("option").map((o) => o.textContent)).toEqual(["Vila Maria"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Mapa de calor" }));
+    await screen.findByText("23 quedas nos últimos 7 dias");
+    await userEvent.selectOptions(select, within(groups[0]).getByRole("option", { name: "Palmital" }));
+    await vi.waitFor(() =>
+      expect(calls.filter((c) => c.key === "GET /map/heat").map((c) => c.url.search).at(-1)).toBe(
+        "?layer=outages&days=7&city=Mar%C3%ADlia&district=Palmital",
+      ),
+    );
+  });
+});
+
+describe("enquadramento do filtro", () => {
+  it("ignora os pontos soltos nas pontas", async () => {
+    const { trimmedCorners } = await import("../pages/MapPage");
+    const pts: [number, number][] = Array.from({ length: 98 }, (_, i) => [-22.2 - i * 0.0001, -49.9]);
+    pts.push([35.6, 139.7], [-30, -60]);         // endereço no Japão, outro no Uruguai
+    const [[s, w], [n, e]] = trimmedCorners(pts);
+    expect(s).toBeGreaterThan(-22.3);
+    expect(n).toBeLessThan(-22.1);
+    expect([w, e]).toEqual([-49.9, -49.9]);
+  });
+});

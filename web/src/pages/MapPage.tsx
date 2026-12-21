@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
@@ -6,13 +6,14 @@ import {
   fetchCityMap,
   fetchMap,
   type CustomerState,
+  type DistrictRelation,
   type HeatLayerName,
   type MapCities,
   type MapCity,
   type MapCustomer,
   type MapData,
 } from "../api";
-import { Card, Loading } from "../components/ui";
+import { Button, Card, Loading, inputClass } from "../components/ui";
 import { NetworkMap, type FocusTarget, type PickPoint } from "../components/NetworkMap";
 import { CitiesMap } from "../components/CitiesMap";
 import { ViabilityPanel } from "../components/ViabilityPanel";
@@ -47,6 +48,34 @@ function filterMap(data: MapData, f: { olt: string; pon: string; district: strin
 
 const STATES: CustomerState[] = ["offline", "low", "trend", "online", "unknown"];
 
+/** Cantos do que sobrou no filtro, sem os 2% de cada ponta: um cliente com a coordenada do outro
+ * lado da cidade não faz o bairro abrir a cidade inteira. */
+export function trimmedCorners(points: [number, number][]): [number, number][] {
+  if (points.length < 20) return points;
+  const pick = (xs: number[], p: number) => xs[Math.min(xs.length - 1, Math.max(0, Math.round(p * (xs.length - 1))))];
+  const lats = points.map((p) => p[0]).sort((a, b) => a - b);
+  const lons = points.map((p) => p[1]).sort((a, b) => a - b);
+  return [
+    [pick(lats, 0.02), pick(lons, 0.02)],
+    [pick(lats, 0.98), pick(lons, 0.98)],
+  ];
+}
+
+/** Bairros da lista: agrupados pela relação do provedor (em geral, os bairros de cada OLT) e, no fim, os outros. */
+export function districtOptions(districts: string[], groups: Record<string, string[]> | undefined): { group: string | null; items: string[] }[] {
+  const byGroup = new Map<string, string[]>();
+  const rest: string[] = [];
+  for (const d of districts) {
+    const gs = groups?.[d];
+    if (!gs?.length) rest.push(d);
+    for (const g of gs ?? []) byGroup.set(g, [...(byGroup.get(g) ?? []), d]);
+  }
+  if (!byGroup.size) return [{ group: null, items: districts }];
+  const out = [...byGroup.entries()].map(([group, items]) => ({ group, items }));
+  if (rest.length) out.push({ group: "Outros bairros", items: rest });
+  return out;
+}
+
 /** Mapa de uma cidade (ou da rede toda, no provedor sem cidades): filtros, modos e listas. */
 function NetworkView({ city, cities, onCity }: { city: MapCity | null; cities: MapCity[]; onCity: (name: string | null) => void }) {
   const navigate = useNavigate();
@@ -63,6 +92,9 @@ function NetworkView({ city, cities, onCity }: { city: MapCity | null; cities: M
   const [olt, setOlt] = useState("");
   const [pon, setPon] = useState("");
   const [district, setDistrict] = useState("");
+  const [editRelation, setEditRelation] = useState(false);
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api<{ role: string }>("/auth/me") });
+  const isAdmin = me.data?.role === "admin";
   // viabilidade: ponto escolhido (clique ou endereço) e CTOs em destaque
   const [pick, setPick] = useState<PickPoint | null>(null);
   const [radius, setRadius] = useState(300);
@@ -114,13 +146,14 @@ function NetworkView({ city, cities, onCity }: { city: MapCity | null; cities: M
       ...filtered.customers.filter((c) => c.lat !== null && c.lon !== null).map((c) => [c.lat!, c.lon!] as [number, number]),
       ...(filtered.ctos ?? []).map((x) => [x.lat, x.lon] as [number, number]),
     ];
-    return { key: filterKey, points };
+    return { key: filterKey, points: trimmedCorners(points) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterKey, !!filtered]);
   // mapa de calor: camada e período das quedas
   const [heatLayer, setHeatLayer] = useState<HeatLayerName>("outages");
   const [days, setDays] = useState(7);
-  const heat = useHeat(heatOn, heatLayer, days);
+  // só o pedaço filtrado: o bairro escolhido, não a cidade inteira
+  const heat = useHeat(heatOn, heatLayer, days, { city: city?.name, olt, pon, district });
   const overlay = useMemo(
     () =>
       heatOn && heat.data
@@ -338,12 +371,34 @@ function NetworkView({ city, cities, onCity }: { city: MapCity | null; cities: M
                 onChange={(e) => setDistrict(e.target.value)}
               >
                 <option value="">Todos os bairros</option>
-                {districts.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
+                {districtOptions(districts, olt ? undefined : raw.districtGroups).map(({ group, items }) =>
+                  group === null ? (
+                    items.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))
+                  ) : (
+                    <optgroup key={group} label={group}>
+                      {items.map((d) => (
+                        <option key={`${group}|${d}`} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ),
+                )}
               </select>
+              {city && isAdmin && (
+                <button
+                  type="button"
+                  className="text-sm font-medium text-brand-600 hover:underline"
+                  onClick={() => setEditRelation((v) => !v)}
+                  aria-expanded={editRelation}
+                >
+                  Bairros por OLT
+                </button>
+              )}
               {ticket && (
                 <span className="inline-flex items-center gap-2 rounded-full bg-red-50 px-3 py-1 text-sm text-red-800">
                   Clientes do{" "}
@@ -382,6 +437,7 @@ function NetworkView({ city, cities, onCity }: { city: MapCity | null; cities: M
                 </span>
               )}
             </div>
+            {editRelation && city && <DistrictRelationEditor city={city.name} onClose={() => setEditRelation(false)} />}
             {ticket && data.customers.length === 0 && (
               <p className="rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-600">
                 Nenhum cliente sem serviço neste chamado agora (ele pode já ter sido resolvido).
@@ -546,6 +602,72 @@ function NetworkView({ city, cities, onCity }: { city: MapCity | null; cities: M
 
 const fmt = (n: number) => n.toLocaleString("pt-BR");
 const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** Relação de bairros da cidade, colada da planilha: o grupo (a OLT) e o primeiro bairro na mesma linha,
+ * os outros bairros do grupo nas linhas de baixo, recuados. */
+function DistrictRelationEditor({ city, onClose }: { city: string; onClose: () => void }) {
+  const qc = useQueryClient();
+  const list = useQuery({ queryKey: ["map", "districts"], queryFn: () => api<DistrictRelation[]>("/map/districts") });
+  const current = list.data?.find((r) => plain(r.city) === plain(city));
+  const [text, setText] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: (body: { city: string; text: string }) =>
+      api<DistrictRelation>("/map/districts", { method: "PUT", body }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["map"] });
+      onClose();
+    },
+  });
+  const value = text ?? current?.text ?? "";
+  return (
+    <Card title={`Bairros por OLT · ${city}`}>
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate({ city, text: value });
+        }}
+      >
+        <p className="text-sm text-slate-600">
+          Cole a relação da planilha: o nome da OLT e o primeiro bairro na mesma linha, os outros bairros dela nas
+          linhas de baixo, recuados. A lista de bairros do mapa passa a usar esses nomes, agrupados por OLT; grafias
+          diferentes no cadastro ("Jd.", sem acento, nome cortado) caem no bairro certo. Sem relação, os bairros saem do
+          cadastro, conferidos pela localização dos clientes.
+        </p>
+        {list.isPending ? (
+          <Loading rows={2} />
+        ) : (
+          <textarea
+            className={`${inputClass} h-56 font-mono text-xs`}
+            aria-label="Relação de bairros por OLT"
+            value={value}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={"CENTRO 2\tPALMITAL\n\tJARDIM CRISTO REI\nROSALIA\tROSALIA"}
+          />
+        )}
+        {current && (
+          <p className="text-xs text-slate-500">
+            Gravada: {current.groups} {current.groups === 1 ? "grupo" : "grupos"}, {current.districts} bairros. Apague o texto
+            e salve para tirar a relação.
+          </p>
+        )}
+        {save.error && (
+          <p role="alert" className="text-sm text-red-700">
+            {save.error instanceof Error ? save.error.message : "Não foi possível salvar."}
+          </p>
+        )}
+        <div className="flex gap-2">
+          <Button type="submit" disabled={save.isPending}>
+            {save.isPending ? "Salvando…" : "Salvar relação"}
+          </Button>
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancelar
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
 
 /** Entrada do mapa: as cidades da rede, com o que está fora do ar em cada uma. */
 function CitiesOverview({ data, onCity }: { data: MapCities; onCity: (name: string) => void }) {

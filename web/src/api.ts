@@ -680,6 +680,8 @@ export interface MapData {
   olts: MapOlt[];
   customers: MapCustomer[];
   ctos?: MapCto[];
+  /** bairro -> grupos da relação de bairros do provedor (em geral a OLT que atende) */
+  districtGroups?: Record<string, string[]>;
 }
 
 const MAP_PLAIN = ["id", "name", "phone", "lat", "lon"] as const;
@@ -694,6 +696,7 @@ export interface MapWire {
   olts: MapOlt[];
   ctos: Columns;
   customers: Columns;
+  district_groups?: Record<string, string[]>;
 }
 
 function decodeColumns<T>(cols: Columns, plain: readonly string[], coded: readonly string[]): T[] {
@@ -733,6 +736,7 @@ export function decodeMap(wire: MapWire): MapData {
     olts: wire.olts,
     customers: decodeColumns<MapCustomer>(wire.customers, MAP_PLAIN, MAP_CODED),
     ctos: decodeColumns<MapCto>(wire.ctos, CTO_PLAIN, CTO_CODED),
+    ...(wire.district_groups ? { districtGroups: wire.district_groups } : {}),
   };
 }
 
@@ -742,6 +746,7 @@ export function encodeMap(data: MapData): MapWire {
     olts: data.olts,
     customers: encodeColumns(data.customers, MAP_PLAIN, MAP_CODED),
     ctos: encodeColumns(data.ctos ?? [], CTO_PLAIN, CTO_CODED),
+    ...(data.districtGroups ? { district_groups: data.districtGroups } : {}),
   };
 }
 
@@ -1092,6 +1097,22 @@ export interface Hotspot {
   value: number;
   detail: string;
   cto_id: string | null;
+}
+
+/** Pedaço do mapa para o mapa de calor (os mesmos filtros do mapa da rede). */
+export interface HeatScope {
+  city?: string | null;
+  olt?: string;
+  pon?: string;
+  district?: string;
+}
+
+/** Relação de bairros de uma cidade, como foi colada (grupo e primeiro bairro na linha, os outros recuados). */
+export interface DistrictRelation {
+  city: string;
+  text: string;
+  groups: number;
+  districts: number;
 }
 
 export interface HeatData {
