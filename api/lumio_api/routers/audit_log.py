@@ -67,9 +67,12 @@ ACTION_LABEL = {
     "cli_script.create": "Criou script de OLT",
     "cli_script.update": "Editou script de OLT",
     "cli_script.delete": "Apagou script de OLT",
+    "custom_report.create": "Salvou modelo de relatório",
+    "custom_report.update": "Editou modelo de relatório",
+    "custom_report.delete": "Apagou modelo de relatório",
 }
 
-Category = Literal["auth", "user", "olt", "channel", "escalation", "maintenance", "customer", "cto", "onu", "assistant", "status_page", "acs", "whatsapp", "message_template", "migration", "cli_script"]
+Category = Literal["auth", "user", "olt", "channel", "escalation", "maintenance", "customer", "cto", "onu", "assistant", "status_page", "acs", "whatsapp", "message_template", "migration", "cli_script", "custom_report"]
 
 
 class AuditEntry(BaseModel):

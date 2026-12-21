@@ -37,7 +37,7 @@ async def test_sinal_fraco_e_ocupacao(client, net, pool):
     await pool.execute("UPDATE onus SET rx_dbm = -19")
     serials = [r["onu_serial"] for r in await pool.fetch(
         "SELECT c.onu_serial FROM customers c JOIN ctos t ON t.id = c.cto_id WHERE t.name = 'CTO-A2' ORDER BY c.cto_port")]
-    await pool.execute("UPDATE onus SET rx_dbm = -25 WHERE serial = $1", serials[0])
+    await pool.execute("UPDATE onus SET rx_dbm = -24 WHERE serial = $1", serials[0])
     await pool.execute("UPDATE onus SET rx_dbm = -29 WHERE serial = $1", serials[1])
     # ONU fora do ar não entra (o último sinal dela é velho)
     await pool.execute("UPDATE onus SET rx_dbm = -30, online = false WHERE serial = $1", serials[2])

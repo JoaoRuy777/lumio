@@ -1,4 +1,4 @@
-"""Relatórios por período (JSON para a tela, CSV e PDF para baixar)."""
+"""Relatórios por período (JSON para a tela; CSV, Excel e PDF para baixar)."""
 
 from __future__ import annotations
 
@@ -7,12 +7,12 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
-from .. import reports
+from .. import report_xlsx, reports, xlsx
 from ..deps import TenantDb, User
 
 router = APIRouter(prefix="/reports", tags=["relatórios"])
 
-Format = Literal["json", "csv", "pdf"]
+Format = Literal["json", "csv", "xlsx", "pdf"]
 MAX_SPAN = timedelta(days=366)
 
 
@@ -45,6 +45,8 @@ async def availability(user: User, db: TenantDb,
     rep = await reports.availability(db, p)
     if format == "csv":
         return download(reports.availability_csv(rep), "text/csv; charset=utf-8", f"lumio-disponibilidade-{p.slug()}.csv")
+    if format == "xlsx":
+        return download(report_xlsx.availability_xlsx(rep, p), xlsx.MEDIA, f"lumio-disponibilidade-{p.slug()}.xlsx")
     if format == "pdf":
         return download(reports.availability_pdf(rep, await tenant_name(db), p), "application/pdf",
                         f"lumio-disponibilidade-{p.slug()}.pdf")
@@ -61,6 +63,8 @@ async def attendance(user: User, db: TenantDb,
     rep = await reports.attendance_report(db, p)
     if format == "csv":
         return download(reports.attendance_csv(rep), "text/csv; charset=utf-8", f"lumio-atendimento-{p.slug()}.csv")
+    if format == "xlsx":
+        return download(report_xlsx.attendance_xlsx(rep, p), xlsx.MEDIA, f"lumio-atendimento-{p.slug()}.xlsx")
     if format == "pdf":
         return download(reports.attendance_pdf(rep, await tenant_name(db), p), "application/pdf",
                         f"lumio-atendimento-{p.slug()}.pdf")
@@ -76,6 +80,8 @@ async def alarms(user: User, db: TenantDb,
     rep = await reports.alarms_report(db, p)
     if format == "csv":
         return download(reports.alarms_csv(rep), "text/csv; charset=utf-8", f"lumio-alarmes-{p.slug()}.csv")
+    if format == "xlsx":
+        return download(report_xlsx.alarms_xlsx(rep, p), xlsx.MEDIA, f"lumio-alarmes-{p.slug()}.xlsx")
     if format == "pdf":
         return download(reports.alarms_pdf(rep, await tenant_name(db), p), "application/pdf", f"lumio-alarmes-{p.slug()}.pdf")
     return rep

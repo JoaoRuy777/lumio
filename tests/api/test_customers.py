@@ -108,7 +108,7 @@ async def test_sinal_piorando(client, net, pool):
     [risk] = await get(client, net, "/onus-at-risk")
     assert risk["onu_id"] == falling["id"]
     assert risk["slope_db_day"] == -14.4 and "customer_name" in risk
-    assert 0.4 < risk["days_to_limit"] < 0.5                 # (-20,55 + 27) / 14,4 ≈ 0,45 dia
+    assert 0.3 < risk["days_to_limit"] < 0.32               # (-20,55 + 25) / 14,4 ≈ 0,31 dia
     assert (await get(client, net, "/overview"))["rx_trend"] == 1
 
 

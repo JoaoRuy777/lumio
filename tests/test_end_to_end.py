@@ -57,7 +57,7 @@ async def test_sinal_degradado_gera_trap_com_a_potencia(lab):
     assert await lab.wait_for(lambda: lab.sink.of("event", kind="onu_rx_low"))
     ev = lab.sink.of("event", kind="onu_rx_low")[0]
     assert (ev["olt"], ev["pon"], ev["onu"]) == ("olt-1", "0/1/0", 2)
-    assert ev["rx_dbm"] < -27
+    assert ev["rx_dbm"] < -25
 
 
 async def test_olt_fora_do_ar_e_volta(lab):

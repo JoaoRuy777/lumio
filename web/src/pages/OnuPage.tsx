@@ -192,7 +192,7 @@ export function OnuPage() {
       {trend && (
         <p role="status" className="rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-800">
           <b>Sinal piorando:</b> {trend.slope_db_day.toLocaleString("pt-BR")} dB por dia nas últimas leituras. Nesse ritmo passa do limite
-          de alarme (-27 dBm) em{" "}
+          de alarme ({RX_LIMIT_DBM} dBm) em{" "}
           {trend.days_to_limit < 1
             ? `cerca de ${Math.max(1, Math.round(trend.days_to_limit * 24))} h`
             : `cerca de ${Math.round(trend.days_to_limit)} dias`}

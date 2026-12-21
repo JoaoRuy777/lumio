@@ -1,4 +1,4 @@
-"""Gestão: indicadores para a diretoria e qualidade do cadastro (tela, PDF e CSV)."""
+"""Gestão: indicadores para a diretoria e qualidade do cadastro (tela, PDF, Excel e CSV)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 
-from .. import management
+from .. import management, report_xlsx, xlsx
 from ..deps import TenantDb, User
 from .reports import download, period, tenant_name
 
@@ -40,28 +40,32 @@ class IssuePage(BaseModel):
 
 
 @router.get("/summary", summary="Indicadores de gestão do período: rede, base e capacidade, prevenção e cadastro "
-                                "(padrão: últimos 7 dias; format=pdf para o relatório executivo)")
+                                "(padrão: últimos 7 dias; format=pdf para o relatório executivo, xlsx para a planilha)")
 async def summary(user: User, db: TenantDb,
                   since: Annotated[datetime | None, Query(alias="from")] = None,
                   until: Annotated[datetime | None, Query(alias="to")] = None,
-                  format: Literal["json", "pdf"] = "json"):
+                  format: Literal["json", "pdf", "xlsx"] = "json"):
     p = period(since, until)
     rep = await management.summary(db, p)
     if format == "pdf":
         return download(management.summary_pdf(rep, await tenant_name(db), p), "application/pdf",
                         f"lumio-gestao-{p.slug()}.pdf")
+    if format == "xlsx":
+        return download(report_xlsx.management_xlsx(rep, p), xlsx.MEDIA, f"lumio-gestao-{p.slug()}.xlsx")
     return rep
 
 
-@router.get("/data-issues", summary="Clientes com pendência no cadastro, por tipo (format=csv para a planilha)")
+@router.get("/data-issues", summary="Clientes com pendência no cadastro, por tipo (format=csv ou xlsx para a planilha)")
 async def data_issues(user: User, db: TenantDb, kind: IssueKind,
                       q: Annotated[str | None, Query(max_length=100)] = None,
                       city: Annotated[str | None, Query(max_length=100)] = None,
                       limit: Annotated[int, Query(ge=1, le=500)] = 50,
                       offset: Annotated[int, Query(ge=0)] = 0,
-                      format: Literal["json", "csv"] = "json"):
-    if format == "csv":
+                      format: Literal["json", "csv", "xlsx"] = "json"):
+    if format in ("csv", "xlsx"):
         rows, _ = await management.issue_rows(db, kind, q, city, limit=None)
+        if format == "xlsx":
+            return download(report_xlsx.issues_xlsx(rows), xlsx.MEDIA, f"lumio-cadastro-{kind}.xlsx")
         return download(management.issues_csv(rows), "text/csv; charset=utf-8", f"lumio-cadastro-{kind}.csv")
     if kind == "all":
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "escolha um tipo (all só no CSV)")

@@ -119,5 +119,10 @@ describe("relatórios", () => {
     const dl = calls.find((c) => c.url.searchParams.get("format") === "csv")!;
     expect(dl.key).toBe("GET /reports/availability");
     expect(dl.url.searchParams.get("from")).toMatch(/Z$/);          // com fuso
+
+    const [xlsxButton] = screen.getAllByRole("button", { name: "Baixar Excel" });
+    await userEvent.click(xlsxButton);
+    await waitFor(() => expect(calls.some((c) => c.url.searchParams.get("format") === "xlsx")).toBe(true));
+    expect(calls.find((c) => c.url.searchParams.get("format") === "xlsx")!.key).toBe("GET /reports/availability");
   });
 });

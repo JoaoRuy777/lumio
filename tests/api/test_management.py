@@ -105,6 +105,16 @@ async def test_pdf_e_isolamento(client, net, pool, erp, syncer):
     assert resp.status_code == 200 and resp.content.startswith(b"%PDF")
     assert "lumio-gestao-" in resp.headers["content-disposition"]
 
+    from .test_reports import read_xlsx
+    resp = await client.get("/api/management/summary", headers=net["headers"], params={**since(30), "format": "xlsx"})
+    assert resp.status_code == 200 and ".xlsx" in resp.headers["content-disposition"]
+    book = read_xlsx(resp.content)
+    assert {"Rede por cidade", "Capacidade das CTOs", "Prevenção", "Cadastro"} <= set(book)
+    assert book["Rede por cidade"][-1][:2] == ["Total", 16]
+    resp = await client.get("/api/management/data-issues", headers=net["headers"], params={"kind": "all", "format": "xlsx"})
+    rows = read_xlsx(resp.content)["Pendências"]
+    assert rows[0][:3] == ["Problema", "Contrato", "Cliente"] and ["Sem serial da ONU", "900", "Sem Serial"] in [r[:3] for r in rows]
+
     other = await signup(client, "Provedor B", "b@b.com.br")
     s = (await client.get("/api/management/summary", headers=other, params=since())).json()
     assert s["network"]["total"] is None and s["capacity"]["customers"] == 0

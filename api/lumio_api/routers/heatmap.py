@@ -18,9 +18,9 @@ router = APIRouter(tags=["clientes e mapa"])
 
 Layer = Literal["outages", "signal", "occupancy"]
 
-# sinal: -22 dBm ou melhor não esquenta; -28 dBm (já abaixo do alarme de -27) é o máximo
+# sinal: -22 dBm ou melhor não esquenta; -26 dBm (já abaixo do alarme de -25) é o máximo
 SIGNAL_GOOD_DBM = -22.0
-SIGNAL_BAD_DBM = -28.0
+SIGNAL_BAD_DBM = -26.0
 
 
 class HeatPoint(BaseModel):

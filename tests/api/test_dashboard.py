@@ -111,8 +111,8 @@ async def test_sinal_baixo_aparece_no_filtro_e_na_visao_geral(client, net, lab):
         lab.network.tick(minutes=1)
     w = net["worker"]
     await w.run_once(w.collect_optical)
-    [low] = (await get(client, net, "/onus", rx_below=-27))["items"]
-    assert low["onu_index"] == 2 and low["rx_dbm"] < -27 and "onu_rx_low" in low["active_alarms"]
+    [low] = (await get(client, net, "/onus", rx_below=-25))["items"]
+    assert low["onu_index"] == 2 and low["rx_dbm"] < -25 and "onu_rx_low" in low["active_alarms"]
     assert (await get(client, net, "/overview"))["rx_low"] == 1
 
 

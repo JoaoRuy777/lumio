@@ -514,10 +514,25 @@ export interface AlarmsReport {
 }
 
 /** Baixa um arquivo da API (com o token) e entrega ao navegador. */
-export async function downloadFile(path: string): Promise<void> {
+export async function downloadFile(path: string, options: { method?: string; body?: unknown } = {}): Promise<void> {
   const token = session.get();
-  const res = await fetch(`/api${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-  if (!res.ok) throw new ApiError(res.status, `não foi possível baixar (erro ${res.status})`);
+  const res = await fetch(`/api${path}`, {
+    method: options.method ?? "GET",
+    headers: {
+      ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+  if (!res.ok) {
+    let detail: unknown;
+    try {
+      detail = (await res.json()).detail;
+    } catch {
+      detail = undefined;
+    }
+    throw new ApiError(res.status, detail ? errorMessage(detail, res.status) : `não foi possível baixar (erro ${res.status})`);
+  }
   const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "lumio-relatorio";
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a");
@@ -1009,7 +1024,7 @@ export interface EscalationRule {
 
 // ------------------------------------------------------------------ auditoria
 
-export type AuditCategory = "auth" | "user" | "olt" | "channel" | "escalation" | "maintenance" | "customer" | "cto" | "onu" | "status_page" | "acs" | "whatsapp" | "message_template" | "migration" | "cli_script";
+export type AuditCategory = "auth" | "user" | "olt" | "channel" | "escalation" | "maintenance" | "customer" | "cto" | "onu" | "status_page" | "acs" | "whatsapp" | "message_template" | "migration" | "cli_script" | "custom_report";
 
 export interface AuditEntry {
   id: string;
@@ -1412,4 +1427,71 @@ export interface DataIssue {
   cto: string | null;
   cto_port: number | null;
   detail: string | null;
+}
+
+// ------------------------------------------------------------------ relatório personalizado
+
+export type CustomDataset = "onus" | "alarms" | "pons" | "olts";
+export type CustomColumnKind = "text" | "int" | "dec1" | "dec2" | "dec3" | "dbm" | "pct" | "datetime" | "bool";
+export type CustomFilter = "olts" | "status" | "signal" | "customer" | "city" | "q" | "kinds" | "severities" | "state";
+
+export interface CustomColumn {
+  key: string;
+  label: string;
+  kind: CustomColumnKind;
+  default: boolean;
+  /** Depende do período escolhido (quedas, tempo fora...). */
+  period: boolean;
+  group: string;
+}
+
+export interface CustomCatalog {
+  datasets: {
+    key: CustomDataset;
+    label: string;
+    description: string;
+    uses_period: boolean;
+    filters: CustomFilter[];
+    default_sort: string;
+    columns: CustomColumn[];
+  }[];
+  kinds: { key: AlarmKind; label: string }[];
+  severities: { key: Severity; label: string }[];
+  olts: { id: string; name: string }[];
+  rx_low_dbm: number;
+  rx_warn_dbm: number;
+}
+
+export interface CustomReportDef {
+  dataset: CustomDataset;
+  columns: string[];
+  olt_ids: string[];
+  status?: "online" | "offline" | null;
+  signal?: "low" | "warn" | "ok" | null;
+  customer?: "with" | "without" | null;
+  city?: string | null;
+  q?: string | null;
+  kinds?: AlarmKind[];
+  severities?: Severity[];
+  state?: "open" | "cleared" | null;
+  sort?: string | null;
+  desc?: boolean;
+  period_days?: number | null;
+}
+
+export interface CustomReportResult {
+  dataset: CustomDataset;
+  label: string;
+  columns: { key: string; label: string; kind: CustomColumnKind }[];
+  rows: (string | number | boolean | null)[][];
+  total: number;
+  truncated: boolean;
+}
+
+export interface SavedCustomReport {
+  id: string;
+  name: string;
+  definition: CustomReportDef;
+  created_by: string | null;
+  updated_at: string;
 }

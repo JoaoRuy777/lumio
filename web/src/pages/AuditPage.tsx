@@ -23,6 +23,7 @@ const CATEGORIES: { value: AuditCategory | ""; label: string }[] = [
   { value: "message_template", label: "Textos aos clientes" },
   { value: "migration", label: "Migrações" },
   { value: "cli_script", label: "Scripts de OLT" },
+  { value: "custom_report", label: "Modelos de relatório" },
 ];
 
 // ações de segurança ganham destaque

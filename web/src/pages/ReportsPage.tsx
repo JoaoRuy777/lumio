@@ -10,7 +10,8 @@ import {
   type AttendanceReport,
   type AvailabilityReport,
 } from "../api";
-import { Button, Card, inputClass, StatTile, td, th } from "../components/ui";
+import { Link } from "react-router";
+import { Button, buttonClass, Card, inputClass, StatTile, td, th } from "../components/ui";
 import { humanMinutes, kindLabel } from "../format";
 import { AlarmsPerHour, HBars } from "../components/charts";
 
@@ -35,6 +36,24 @@ function availMin(values: (number | null)[]) {
 }
 
 type Preset = "1" | "7" | "30" | "custom";
+type DownloadFormat = "xlsx" | "csv" | "pdf";
+
+/** Os três botões de download de cada relatório. */
+function Downloads({ onDownload, disabled }: { onDownload: (f: DownloadFormat) => void; disabled: boolean }) {
+  return (
+    <span className="flex flex-wrap gap-2">
+      <Button variant="secondary" onClick={() => onDownload("xlsx")} disabled={disabled}>
+        Baixar Excel
+      </Button>
+      <Button variant="secondary" onClick={() => onDownload("csv")} disabled={disabled}>
+        Baixar CSV
+      </Button>
+      <Button variant="secondary" onClick={() => onDownload("pdf")} disabled={disabled}>
+        Baixar PDF
+      </Button>
+    </span>
+  );
+}
 
 const pct = (v: number | null | undefined) =>
   v === null || v === undefined ? "—" : `${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 3 })} %`;
@@ -84,7 +103,7 @@ export function ReportsPage() {
     enabled: params !== null,
   });
 
-  async function download(report: "availability" | "alarms" | "attendance", format: "csv" | "pdf") {
+  async function download(report: "availability" | "alarms" | "attendance", format: DownloadFormat) {
     if (!params) return;
     setError(null);
     try {
@@ -103,9 +122,14 @@ export function ReportsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="text-sm text-slate-500">Atendimento</p>
-        <h1 className="text-2xl font-bold tracking-tight">Relatórios</h1>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-sm text-slate-500">Atendimento</p>
+          <h1 className="text-2xl font-bold tracking-tight">Relatórios</h1>
+        </div>
+        <Link to="/reports/custom" className={buttonClass("primary")}>
+          Montar relatório personalizado
+        </Link>
       </div>
 
       <div className="flex flex-wrap items-end gap-4">
@@ -161,16 +185,7 @@ export function ReportsPage() {
 
       <Card
         title="Disponibilidade por OLT"
-        actions={
-          <span className="flex gap-2">
-            <Button variant="secondary" onClick={() => download("availability", "csv")} disabled={!params}>
-              Baixar CSV
-            </Button>
-            <Button variant="secondary" onClick={() => download("availability", "pdf")} disabled={!params}>
-              Baixar PDF
-            </Button>
-          </span>
-        }
+        actions={<Downloads onDownload={(f) => download("availability", f)} disabled={!params} />}
       >
         {!!availability.data?.olts.length && (
           <HBars
@@ -237,16 +252,7 @@ export function ReportsPage() {
 
       <Card
         title="Alarmes no período"
-        actions={
-          <span className="flex gap-2">
-            <Button variant="secondary" onClick={() => download("alarms", "csv")} disabled={!params}>
-              Baixar CSV
-            </Button>
-            <Button variant="secondary" onClick={() => download("alarms", "pdf")} disabled={!params}>
-              Baixar PDF
-            </Button>
-          </span>
-        }
+        actions={<Downloads onDownload={(f) => download("alarms", f)} disabled={!params} />}
       >
         {alarms.data && Object.keys(alarms.data.by_kind).length > 0 ? (
           <div className="grid gap-2 lg:grid-cols-2">
@@ -268,7 +274,7 @@ export function ReportsPage() {
           <p className="px-4 py-6 text-sm text-slate-500">Nenhum alarme no período.</p>
         )}
         <p className="border-t border-slate-200 px-4 py-2 text-xs text-slate-500">
-          ONUs de um rompimento de fibra contam dentro dele. O CSV abre no Excel (separador ";" e vírgula decimal).
+          ONUs de um rompimento de fibra contam dentro dele. O Excel traz números e datas prontos para somar e filtrar; o CSV também abre no Excel (separador ";" e vírgula decimal).
         </p>
       </Card>
 
@@ -283,7 +289,7 @@ function AttendanceSection({
   disabled,
 }: {
   report?: AttendanceReport;
-  onDownload: (f: "csv" | "pdf") => void;
+  onDownload: (f: DownloadFormat) => void;
   disabled: boolean;
 }) {
   const s = report?.summary;
@@ -297,14 +303,7 @@ function AttendanceSection({
           </h2>
           <p className="text-sm text-slate-500">Chamados abertos no período: quem atendeu, em quanto tempo e por quê.</p>
         </div>
-        <span className="flex gap-2">
-          <Button variant="secondary" onClick={() => onDownload("csv")} disabled={disabled}>
-            Baixar CSV
-          </Button>
-          <Button variant="secondary" onClick={() => onDownload("pdf")} disabled={disabled}>
-            Baixar PDF
-          </Button>
-        </span>
+        <Downloads onDownload={onDownload} disabled={disabled} />
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

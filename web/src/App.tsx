@@ -35,6 +35,7 @@ const NotificationsPage = lazy(() => import("./pages/NotificationsPage").then((m
 const ManagementPage = lazy(() => import("./pages/ManagementPage").then((m) => ({ default: m.ManagementPage })));
 const ManagementIssuePage = lazy(() => import("./pages/ManagementPage").then((m) => ({ default: m.ManagementIssuePage })));
 const ReportsPage = lazy(() => import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage })));
+const CustomReportPage = lazy(() => import("./pages/CustomReportPage").then((m) => ({ default: m.CustomReportPage })));
 const CustomersPage = lazy(() => import("./pages/CustomersPage").then((m) => ({ default: m.CustomersPage })));
 const CtoPage = lazy(() => import("./pages/CtoPage").then((m) => ({ default: m.CtoPage })));
 const CtosPage = lazy(() => import("./pages/CtosPage").then((m) => ({ default: m.CtosPage })));
@@ -123,6 +124,7 @@ export function AppRoutes({ onLogout }: { onLogout: () => void }) {
         <Route path="alarms" element={<AlarmsPage />} />
         <Route path="alarms/:id" element={<MeGate>{(me) => <AlarmPage me={me} />}</MeGate>} />
         <Route path="reports" element={<ReportsPage />} />
+        <Route path="reports/custom" element={<CustomReportPage />} />
         <Route path="gestao" element={<ManagementPage />} />
         <Route path="gestao/cadastro/:kind" element={<ManagementIssuePage />} />
         <Route path="sinal-piorando" element={<SignalTrendPage />} />
@@ -167,7 +169,8 @@ const NAV: { title: string; items: NavItem[] }[] = [
     title: "Atendimento",
     items: [
       { to: "/clientes", label: "Clientes", icon: "customers" },
-      { to: "/reports", label: "Relatórios", icon: "reports" },
+      { to: "/reports", label: "Relatórios", icon: "reports", end: true },
+      { to: "/reports/custom", label: "Relatório personalizado", icon: "chart" },
     ],
   },
   {

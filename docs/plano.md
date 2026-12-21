@@ -55,7 +55,7 @@ Toda tabela, exceto `tenants`, tem `tenant_id` e política RLS
 ## Sprints
 
 2. **Worker de alarmes**: coletor publica no Redis; worker consome, guarda
-   leituras e estado, aplica as regras (ONU offline, sinal < -27 dBm,
+   leituras e estado, aplica as regras (ONU offline, sinal < -25 dBm,
    rompimento de fibra, OLT inacessível, CPU alta), deduplica e grava alarmes
    com latência. Pronto: falha no simulador vira alarme no banco.
 3. **API e cadastro**: JWT, RLS, CRUD de OLTs, testar conexão, descoberta;

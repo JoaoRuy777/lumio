@@ -26,7 +26,7 @@ const summary: MgmtSummary = {
     worst_ctos: [{ id: "cto-1", name: "RI946", city: "Araçatuba", customers: 16, affected: 16, outages: 16, down_min: 320 }],
   },
   prevention: {
-    rx_low: 1052, rx_warn: 1481, rx_low_dbm: -27, rx_warn_dbm: -25, trend: 12, trend_days: 7, recurrent: 19, recurrent_min: 3,
+    rx_low: 1052, rx_warn: 1481, rx_low_dbm: -25, rx_warn_dbm: -23, trend: 12, trend_days: 7, recurrent: 19, recurrent_min: 3,
     onus_flapping_open: 35, pons_unstable_open: 4,
     unstable_pons: [{ id: "pon-1", olt: "OLT-MARILIA-CENTRO", pon: "0/1/3", alerts: 5, open: true }],
     by_city: [{ city: "Marília", online: 33000, rx_low: 513, rx_warn: 589, recurrent: 13 }],

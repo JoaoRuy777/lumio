@@ -1,6 +1,7 @@
 import type { AlarmKind, Cause, Severity } from "./api";
 
-export const RX_LIMIT_DBM = -27; // mesmo limite do worker
+export const RX_LIMIT_DBM = -25; // mesmo limite do worker (alarme de sinal baixo)
+export const RX_WARN_DBM = -23; // atenção: a 2 dB do limite
 
 export const kindLabel: Record<AlarmKind, string> = {
   pon_fiber_cut: "Rompimento de fibra",

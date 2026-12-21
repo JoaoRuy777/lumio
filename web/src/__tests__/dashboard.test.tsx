@@ -149,8 +149,8 @@ describe("ONUs", () => {
     expect(screen.getByText("Sinal baixo")).toBeInTheDocument();
     expect(calls.find((c) => c.key === "GET /onus")!.url.searchParams.get("status")).toBe("offline");
 
-    await userEvent.click(screen.getByRole("checkbox", { name: /Só sinal abaixo de -27 dBm/ }));
-    await waitFor(() => expect(calls[calls.length - 1].url.searchParams.get("rx_below")).toBe("-27"));
+    await userEvent.click(screen.getByRole("checkbox", { name: /Só sinal abaixo de -25 dBm/ }));
+    await waitFor(() => expect(calls[calls.length - 1].url.searchParams.get("rx_below")).toBe("-25"));
   });
 
   it("gráfico de potência tem alternativa em tabela", async () => {

@@ -6,7 +6,7 @@ import { Crumbs } from "../components/Crumbs";
 import { api, type PonHealth } from "../api";
 import { VerdictBadge } from "../components/PonVerdict";
 import { Card, Loading } from "../components/ui";
-import { dbm, dropCause } from "../format";
+import { dbm, dropCause, RX_LIMIT_DBM, RX_WARN_DBM } from "../format";
 
 const WINDOWS = [
   { hours: 6, label: "6 h" },
@@ -134,7 +134,7 @@ export function PonPage() {
       </div>
       <p className="-mt-3 text-xs text-slate-500">
         Não contam como queda: reinício pedido na Lumio e manutenção ({h.planned} na janela) nem as quedas de um rompimento (contado à parte).
-        {h.rx_weak > 0 && ` ${h.rx_weak} ONUs com sinal abaixo de -25 dBm${h.rx_low ? `, ${h.rx_low} abaixo de -27 dBm` : ""}.`}
+        {h.rx_weak > 0 && ` ${h.rx_weak} ONUs com sinal abaixo de ${RX_WARN_DBM} dBm${h.rx_low ? `, ${h.rx_low} abaixo de ${RX_LIMIT_DBM} dBm` : ""}.`}
       </p>
 
       <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">

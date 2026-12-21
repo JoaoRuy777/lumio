@@ -8,9 +8,9 @@ const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
 describe("tela da ONU", () => {
   it("mostra o cliente, a folga até o limite, as quedas e as faixas de queda no gráfico", async () => {
-    const readings = Array.from({ length: 30 }, (_, i) => ({ ts: ago(300 - i * 10), rx_dbm: -24.5, tx_dbm: 2.1 }));
+    const readings = Array.from({ length: 30 }, (_, i) => ({ ts: ago(300 - i * 10), rx_dbm: -22.5, tx_dbm: 2.1 }));
     mockApi({
-      "GET /onus/onu-1": () => ({ json: makeOnu({ id: "onu-1", online: true, rx_dbm: -24.5 }) }),
+      "GET /onus/onu-1": () => ({ json: makeOnu({ id: "onu-1", online: true, rx_dbm: -22.5 }) }),
       "GET /onus/onu-1/readings": () => ({ json: { items: readings, bucket_s: 0 } }),
       "GET /onus/onu-1/customer": () => ({
         json: { id: "c1", name: "Maria Souza Lima", phone: "(14) 99111-2222", address: "Rua das Palmeiras, 10", district: "Centro", plan: "500 Mega", code: "C10234" },

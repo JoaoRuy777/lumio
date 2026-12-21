@@ -59,7 +59,7 @@ export function ManagementPage() {
   const [end, setEnd] = useState(isoDay(today));
   const [anchor, setAnchor] = useState(() => new Date());
   const [error, setError] = useState<string | null>(null);
-  const [downloading, setDownloading] = useState(false);
+  const [downloading, setDownloading] = useState<"pdf" | "xlsx" | null>(null);
   const params = managementPeriod(preset, start, end, anchor);
 
   const summary = useQuery({
@@ -71,16 +71,16 @@ export function ManagementPage() {
   });
   const s = summary.data;
 
-  async function pdf() {
+  async function download(format: "pdf" | "xlsx") {
     if (!params) return;
     setError(null);
-    setDownloading(true);
+    setDownloading(format);
     try {
-      await downloadFile(`/management/summary${query({ ...params, format: "pdf" })}`);
+      await downloadFile(`/management/summary${query({ ...params, format })}`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "não foi possível baixar");
     } finally {
-      setDownloading(false);
+      setDownloading(null);
     }
   }
 
@@ -100,9 +100,14 @@ export function ManagementPage() {
           <p className="text-sm text-slate-500">Gestão</p>
           <h1 className="text-2xl font-bold tracking-tight">Indicadores da operação</h1>
         </div>
-        <Button onClick={pdf} disabled={!params || downloading}>
-          {downloading ? "Gerando PDF..." : "Baixar relatório (PDF)"}
-        </Button>
+        <span className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => download("xlsx")} disabled={!params || downloading !== null}>
+            {downloading === "xlsx" ? "Gerando Excel..." : "Baixar Excel"}
+          </Button>
+          <Button onClick={() => download("pdf")} disabled={!params || downloading !== null}>
+            {downloading === "pdf" ? "Gerando PDF..." : "Baixar relatório (PDF)"}
+          </Button>
+        </span>
       </div>
 
       <div className="flex flex-wrap items-end gap-4">
@@ -641,7 +646,8 @@ function DataSection({ s }: { s: MgmtSummary }) {
         })}
       </ul>
 
-      <div className="flex justify-end">
+      <div className="flex flex-wrap justify-end gap-2">
+        <DownloadButton path={`/management/data-issues${query({ kind: "all", format: "xlsx" })}`} label="Baixar todas as pendências (Excel)" />
         <DownloadButton path={`/management/data-issues${query({ kind: "all", format: "csv" })}`} label="Baixar todas as pendências (CSV)" />
       </div>
     </section>
@@ -728,7 +734,12 @@ function IssueList({ kind }: { kind: IssueKind }) {
   return (
     <Card
       title={list.data ? `${nf(list.data.total)} ${list.data.total === 1 ? "cliente" : "clientes"}` : "Clientes"}
-      actions={<DownloadButton path={`/management/data-issues${query({ kind, q, format: "csv" })}`} label="Baixar CSV" />}
+      actions={
+        <span className="flex flex-wrap gap-2">
+          <DownloadButton path={`/management/data-issues${query({ kind, q, format: "xlsx" })}`} label="Baixar Excel" />
+          <DownloadButton path={`/management/data-issues${query({ kind, q, format: "csv" })}`} label="Baixar CSV" />
+        </span>
+      }
     >
       <div className="border-b border-slate-200 p-3">
         <input

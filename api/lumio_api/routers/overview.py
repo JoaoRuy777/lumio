@@ -14,7 +14,7 @@ from .olts import LATE_FACTOR, OLT_SELECT, collection_status
 
 router = APIRouter(prefix="/overview", tags=["painel"])
 
-RX_LOW_DBM = -27.0      # mesmo limite do worker (worker/lumio_worker/rules.py)
+RX_LOW_DBM = trend.RX_LIMIT_DBM      # mesmo limite do worker (worker/lumio_worker/rules.py)
 
 
 @router.get("", response_model=Overview)

@@ -83,10 +83,10 @@ async def test_sinal_baixo_com_histerese_e_leituras_guardadas(processor, pool):
         return rec("onu_optical", onus=[{"pon": "0/1/0", "onu": 2, "rx_dbm": rx, "tx_dbm": 2.2},
                                         {"pon": "0/1/0", "onu": 3, "rx_dbm": None, "tx_dbm": None}])
 
-    await processor.handle(optical(-28.1))
+    await processor.handle(optical(-25.6))
     [a] = await alarms(pool, kind="onu_rx_low")
-    assert a["status"] == "active" and a["details"] == '{"rx_dbm": -28.1}'
-    await processor.handle(optical(-26.5))                 # dentro da histerese: continua aberto
+    assert a["status"] == "active" and a["details"] == '{"rx_dbm": -25.6}'
+    await processor.handle(optical(-24.5))                 # dentro da histerese: continua aberto
     assert (await alarms(pool, kind="onu_rx_low"))[0]["status"] == "active"
     await processor.handle(optical(-24.0))
     assert (await alarms(pool, kind="onu_rx_low"))[0]["status"] == "cleared"

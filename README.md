@@ -354,7 +354,7 @@ snmpwalk -v2c -c public 127.0.0.1:16101 1.3.6.1.4.1.2011.6.128.1.1.2.51.1.4
 | --- | --- | --- |
 | `onu_down` | `olt`, `pon`, `onu`, `cause` | ONU fica offline e envia trap |
 | `onu_up` | `olt`, `pon`, `onu` | ONU volta |
-| `degrade` | `olt`, `pon`, `onu`, `rate_db_per_min`, `target_dbm` | Sinal cai aos poucos; trap ao passar de -27 dBm |
+| `degrade` | `olt`, `pon`, `onu`, `rate_db_per_min`, `target_dbm` | Sinal cai aos poucos; trap ao passar de -25 dBm |
 | `fiber_cut` | `olt`, `pon` | Todas as ONUs da porta caem juntas |
 | `olt_down` | `olt` | OLT para de responder SNMP (sem trap) |
 | `overload` | `olt`, `cpu` | CPU alta e trap |

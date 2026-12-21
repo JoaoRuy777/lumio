@@ -15,14 +15,15 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 
+from .. import trend
 from ..deps import TenantDb, User
 
 router = APIRouter(tags=["rede"])
 
 Verdict = Literal["down", "unstable", "attention", "stable"]
 VERDICT_ORDER = {"down": 0, "unstable": 1, "attention": 2, "stable": 3}
-RX_WEAK_DBM = -25.0
-RX_LOW_DBM = -27.0
+RX_WEAK_DBM = trend.RX_WARN_DBM     # -23 dBm: atenção
+RX_LOW_DBM = trend.RX_LIMIT_DBM     # -25 dBm: alarme de sinal baixo
 
 Hours = Annotated[int, Query(ge=1, le=168, description="janela, em horas, até agora")]
 
@@ -74,8 +75,8 @@ class PonHealth(BaseModel):
     timeline: list[Bucket]           # por hora (até 48 h) ou por dia
     onus: list[OnuDrops]             # as que mais caíram (até 15)
     rx_avg: float | None
-    rx_weak: int                     # online com sinal abaixo de -25 dBm
-    rx_low: int                      # abaixo de -27 dBm (alarme de sinal baixo)
+    rx_weak: int                     # online com sinal abaixo de -23 dBm (atenção)
+    rx_low: int                      # abaixo de -25 dBm (alarme de sinal baixo)
 
 
 class PonHealthItem(BaseModel):

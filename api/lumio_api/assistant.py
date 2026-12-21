@@ -120,7 +120,7 @@ def _alarm(a, vault: Vault) -> dict:
 async def tool_resumo_rede(db, vault, args) -> dict:
     onus = await db.fetchrow("SELECT count(*) AS total, count(*) FILTER (WHERE online) AS online, "
                              "count(*) FILTER (WHERE online IS FALSE) AS offline, "
-                             "count(*) FILTER (WHERE online AND rx_dbm < -27) AS sinal_baixo FROM onus")
+                             f"count(*) FILTER (WHERE online AND rx_dbm < {trend.RX_LIMIT_DBM}) AS sinal_baixo FROM onus")
     sev = {r["severity"]: r["count"] for r in await db.fetch(
         "SELECT severity, count(*) FROM alarms WHERE status <> 'cleared' AND parent_id IS NULL GROUP BY severity")}
     return {
@@ -219,7 +219,7 @@ async def tool_sinal_onu(db, vault, args) -> dict:
     return {
         "onu": _where(onu["olt"], onu["pon"], onu["onu_index"]), "serial": onu["serial"],
         "cliente": vault.token("CLIENTE", onu["cliente"]), "online": onu["online"], "sinal_atual_dbm": onu["rx_dbm"],
-        "limite_alarme_dbm": -27, f"ultimas_{hours}h": {k: (round(v, 2) if isinstance(v, float) else v) for k, v in stats.items()},
+        "limite_alarme_dbm": trend.RX_LIMIT_DBM, f"ultimas_{hours}h": {k: (round(v, 2) if isinstance(v, float) else v) for k, v in stats.items()},
         "previsao": {"dias_ate_o_limite": risk["days_to_limit"]} if risk else None,
     }
 

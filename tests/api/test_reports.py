@@ -94,6 +94,36 @@ async def test_csv_abre_no_excel_brasileiro(client, seeded):
     assert alarms[1][:5] == ["04/11/2026 07:30:00", "04/11/2026 08:00:00", "30,0", "ONU offline", "Menor"]  # horário de Brasília
 
 
+def read_xlsx(content: bytes) -> dict[str, list[list]]:
+    from openpyxl import load_workbook
+
+    wb = load_workbook(io.BytesIO(content))
+    return {ws.title: [list(r) for r in ws.iter_rows(values_only=True)] for ws in wb.worksheets}
+
+
+async def test_excel_com_numeros_e_datas_de_verdade(client, seeded):
+    resp = await get(client, seeded, "availability", format="xlsx")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    assert 'filename="lumio-disponibilidade-2026-11-04_2026-11-04.xlsx"' in resp.headers["content-disposition"]
+    book = read_xlsx(resp.content)
+    olts = book["Por OLT"]
+    assert olts[0][0].startswith("Disponibilidade por OLT · 04/11/2026 07:00")      # linha do período
+    assert olts[1][:3] == ["OLT", "ONUs", "Disponibilidade da rede (%)"]
+    assert olts[2][:4] == ["Centro", 4, 87.5, 60.0]                                  # número, não texto
+    assert [r[2] for r in book["ONUs mais tempo fora"][2:]] == [0, 1, 2]
+
+    alarms = read_xlsx((await get(client, seeded, "alarms", format="xlsx")).content)
+    first = alarms["Alarmes"][2]
+    assert first[0] == datetime(2026, 11, 4, 7, 30) and first[2] == 30.0            # data no horário de Brasília
+    assert first[3:6] == ["ONU offline", "Menor", "Encerrado"]
+    assert ["ONU offline", 2] in alarms["Por tipo"]
+
+    attendance = read_xlsx((await get(client, seeded, "attendance", format="xlsx")).content)
+    assert set(attendance) == {"Chamados", "Por operador", "Causas"}
+    assert attendance["Chamados"][1][:2] == ["Aberto em", "Alarme"]
+
+
 async def test_pdf(client, seeded):
     for path in ("availability", "alarms"):
         resp = await get(client, seeded, path, format="pdf")
@@ -106,7 +136,7 @@ async def test_pdf(client, seeded):
     {"from": TO, "to": FROM},                                              # invertido
     {"from": "2024-01-01T00:00:00Z", "to": "2026-01-01T00:00:00Z"},       # mais de 366 dias
     {"from": "2026-11-04T10:00:00", "to": "2026-11-04T12:00:00"},         # sem fuso
-    {"format": "xlsx"},
+    {"format": "docx"},
 ])
 async def test_validacao_do_periodo(client, seeded, params):
     resp = await client.get("/api/reports/availability", headers=seeded, params=params)

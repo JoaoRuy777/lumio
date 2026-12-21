@@ -8,6 +8,7 @@ email-validator==2.3.0
 redis==8.1.0
 httpx==0.28.1             # assistente de IA (API do Gemini)
 reportlab==5.1.0
+openpyxl==3.1.5          # relatórios em Excel (.xlsx)
 # drivers SNMP do coletor (Testar conexão e descoberta); mesmas versões de collector/requirements.txt
 pysnmp==7.1.30
 pyasn1==0.6.5
