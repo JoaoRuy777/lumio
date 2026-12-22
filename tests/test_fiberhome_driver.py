@@ -63,3 +63,12 @@ async def test_rompimento_chega_por_trap(mixed):
     assert {e["pon"] for e in events} == {"1/2"}
     assert {e["onu"] for e in events} == set(range(1, 9))
     assert all(e["serial"].startswith("FHTT") and e["source"] == "trap" for e in events)
+
+
+async def test_sinal_de_uma_onu_so(mixed):
+    w = next(w for w in mixed.workers if w.cfg.name == "olt-1")
+    await w.run_once(w.collect_optical)
+    known = mixed.sink.of("onu_optical", olt="olt-1")[0]["onus"][0]
+    s = await w.driver.onu_signal(w.client, w.cfg.target, known["pon"], known["onu"])
+    assert s.online and s.serial and abs(s.rx_dbm - known["rx_dbm"]) < 1
+    assert await w.driver.onu_signal(w.client, w.cfg.target, known["pon"], 127) is None

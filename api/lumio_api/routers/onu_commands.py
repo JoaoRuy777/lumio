@@ -1,14 +1,15 @@
-"""Comandos na ONU (reinício). A API só registra o pedido: quem executa na OLT é o
-coletor, que está na rede do provedor (veja db/migrations/0016_onu_commands.sql)."""
+"""Comandos na ONU (reinício e sinal ao vivo). A API só registra o pedido: quem executa na OLT é o
+coletor, que está na rede do provedor (veja db/migrations/0016_onu_commands.sql e 0033_onu_signal.sql)."""
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from ..audit import audit
@@ -41,15 +42,32 @@ class CommandOut(BaseModel):
     finished_at: datetime | None
 
 
+class SignalResult(BaseModel):
+    serial: str = Field("", max_length=64)
+    online: bool
+    rx_dbm: float | None = Field(None, ge=-100, le=100)
+    tx_dbm: float | None = Field(None, ge=-100, le=100)
+    cause: str | None = Field(None, max_length=50)
+
+
+class SignalOut(BaseModel):
+    id: UUID
+    status: CommandStatus
+    error: str | None
+    result: SignalResult | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
 class CollectorCommand(BaseModel):
     id: UUID
-    action: Literal["reboot"]
+    action: Literal["reboot", "signal"]
     olt_id: UUID
     olt_name: str
     host: str
     snmp_port: int
     vendor: str | None
-    community: str               # a de escrita, se houver; senão a de leitura
+    community: str               # reinício: a de escrita, se houver; o resto: a de leitura
     pon: str
     onu_index: int
     serial: str | None
@@ -58,6 +76,7 @@ class CollectorCommand(BaseModel):
 class CommandResult(BaseModel):
     ok: bool
     error: str | None = Field(None, max_length=1000)
+    result: SignalResult | None = None       # só na consulta de sinal
 
 
 COMMAND_SELECT = ("SELECT c.*, u.name AS requested_by_name FROM onu_commands c "
@@ -78,7 +97,8 @@ async def wake_collector(request: Request) -> None:
 
 @router.post("/onus/{onu_id}/reboot", response_model=CommandOut, status_code=status.HTTP_202_ACCEPTED,
              summary="Reinicia a ONU (o coletor manda o comando à OLT; acompanhe em /onus/{id}/commands)")
-async def reboot_onu(onu_id: UUID, body: RebootIn, user: User, db: TenantDb, request: Request) -> CommandOut:
+async def reboot_onu(onu_id: UUID, body: RebootIn, user: User, db: TenantDb, request: Request,
+                     background: BackgroundTasks) -> CommandOut:
     onu = await db.fetchrow(
         "SELECT n.id, n.serial, n.onu_index, n.olt_id, o.name AS olt_name, o.host, p.name AS pon "
         "FROM onus n JOIN olts o ON o.id = n.olt_id JOIN pon_ports p ON p.id = n.pon_id WHERE n.id = $1", onu_id)
@@ -102,14 +122,50 @@ async def reboot_onu(onu_id: UUID, body: RebootIn, user: User, db: TenantDb, req
                 label=onu["serial"] or f"{onu['olt_name']} {onu['pon']} #{onu['onu_index']}",
                 details={"olt": onu["olt_name"], "pon": onu["pon"], "onu": onu["onu_index"], "reason": reason})
     row = await db.fetchrow(COMMAND_SELECT + " WHERE c.id = $1", command_id)
-    await wake_collector(request)
+    background.add_task(wake_collector, request)     # depois do COMMIT: antes, o coletor acorda e não acha o pedido
     return CommandOut(**dict(row))
 
 
-@router.get("/onus/{onu_id}/commands", response_model=list[CommandOut], summary="Últimos comandos enviados à ONU")
+def to_signal(row) -> SignalOut:
+    result = row["result"]
+    return SignalOut(**{k: row[k] for k in ("id", "status", "error", "created_at", "finished_at")},
+                     result=json.loads(result) if isinstance(result, str) else result)
+
+
+@router.post("/onus/{onu_id}/signal", response_model=SignalOut, status_code=status.HTTP_202_ACCEPTED,
+             summary="Lê o sinal da ONU na OLT agora (só leitura; acompanhe em /onus/{id}/signal/{pedido})")
+async def read_signal(onu_id: UUID, user: User, db: TenantDb, request: Request,
+                      background: BackgroundTasks) -> SignalOut:
+    onu = await db.fetchrow("SELECT n.olt_id, o.host FROM onus n JOIN olts o ON o.id = n.olt_id WHERE n.id = $1", onu_id)
+    if onu is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "ONU não encontrada")
+    if not onu["host"]:
+        raise HTTPException(status.HTTP_409_CONFLICT, "a OLT desta ONU não tem endereço cadastrado")
+    # clique repetido (ou dois operadores no mesmo cliente): uma leitura só na OLT
+    row = await db.fetchrow(
+        "SELECT * FROM onu_commands WHERE onu_id = $1 AND action = 'signal' AND status IN ('pending', 'sent') "
+        "AND created_at > now() - interval '30 seconds' ORDER BY created_at DESC LIMIT 1", onu_id)
+    if row is None:
+        row = await db.fetchrow(
+            "INSERT INTO onu_commands (tenant_id, onu_id, olt_id, action, requested_by) "
+            "VALUES ($1, $2, $3, 'signal', $4) RETURNING *", user.tenant_id, onu_id, onu["olt_id"], user.user_id)
+    background.add_task(wake_collector, request)     # depois do COMMIT: antes, o coletor acorda e não acha o pedido
+    return to_signal(row)
+
+
+@router.get("/onus/{onu_id}/signal/{command_id}", response_model=SignalOut, summary="Resultado da consulta de sinal")
+async def signal_result(onu_id: UUID, command_id: UUID, user: User, db: TenantDb) -> SignalOut:
+    row = await db.fetchrow("SELECT * FROM onu_commands WHERE id = $1 AND onu_id = $2 AND action = 'signal'", command_id, onu_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "consulta não encontrada")
+    return to_signal(row)
+
+
+@router.get("/onus/{onu_id}/commands", response_model=list[CommandOut],
+            summary="Últimos reinícios pedidos para a ONU (consulta de sinal não entra)")
 async def onu_commands(onu_id: UUID, user: User, db: TenantDb,
                        limit: Annotated[int, Query(ge=1, le=50)] = 10) -> list[CommandOut]:
-    rows = await db.fetch(COMMAND_SELECT + " WHERE c.onu_id = $1 ORDER BY c.created_at DESC LIMIT $2", onu_id, limit)
+    rows = await db.fetch(COMMAND_SELECT + " WHERE c.onu_id = $1 AND c.action = 'reboot' ORDER BY c.created_at DESC LIMIT $2", onu_id, limit)
     return [CommandOut(**dict(r)) for r in rows]
 
 
@@ -123,7 +179,7 @@ async def claim_commands(request: Request) -> list[CollectorCommand]:
     c = cipher(request)
     out = []
     for r in rows:
-        enc = r["community_write_enc"] or r["community_enc"]
+        enc = (r["community_write_enc"] if r["action"] == "reboot" else None) or r["community_enc"]
         out.append(CollectorCommand(**{k: r[k] for k in CollectorCommand.model_fields if k in r.keys()},
                                     community=c.decrypt(enc) if enc else ""))
     return out
@@ -133,6 +189,7 @@ async def claim_commands(request: Request) -> list[CollectorCommand]:
                summary="O coletor informa se a OLT aceitou o comando")
 async def command_result(command_id: UUID, body: CommandResult, request: Request) -> None:
     async with system_tx(pool(request)) as conn:
-        ok = await conn.fetchval("SELECT lumio_finish_onu_command($1, $2, $3)", command_id, body.ok, body.error)
+        ok = await conn.fetchval("SELECT lumio_finish_onu_command($1, $2, $3, $4::jsonb)", command_id, body.ok, body.error,
+                                 body.result.model_dump_json() if body.result else None)
     if not ok:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "comando não encontrado ou já finalizado")

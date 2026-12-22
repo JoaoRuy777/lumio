@@ -16,7 +16,7 @@ Não conferido: AN6000 e as traps (_LAB, ramo de laboratório do simulador).
 from __future__ import annotations
 
 from ..snmp import Oid, SnmpClient, Target
-from .base import OltHealth, OltInfo, OnuOptical, OnuStatus, TrapEvent
+from .base import OltHealth, OltInfo, OnuOptical, OnuSignal, OnuStatus, TrapEvent, present
 
 SYS_DESCR = (1, 3, 6, 1, 2, 1, 1, 1, 0)
 SYS_UPTIME = (1, 3, 6, 1, 2, 1, 1, 3, 0)
@@ -116,6 +116,18 @@ class FiberhomeDriver:
             t_val = tx.get(ONU_TX_POWER + (idx,))
             out.append(OnuOptical(pon, onu, _power(value), _power(t_val) if t_val is not None else None))
         return out
+
+    async def onu_signal(self, client: SnmpClient, t: Target, pon: str, onu: int) -> OnuSignal | None:
+        idx = (onu_index(pon, onu),)
+        v = await client.get(t, *(base + idx for base in (ONU_STATUS, ONU_SERIAL, ONU_RX_POWER, ONU_TX_POWER)))
+        status, serial, rx, tx = (v.get(base + idx) for base in (ONU_STATUS, ONU_SERIAL, ONU_RX_POWER, ONU_TX_POWER))
+        if status is None or not present(status):
+            return None
+        online = int(status) == 1
+        return OnuSignal(
+            _serial(serial) if serial is not None and present(serial) else "", online,
+            _power(rx) if online and rx is not None and present(rx) else None,
+            _power(tx) if online and tx is not None and present(tx) else None)
 
     async def health(self, client: SnmpClient, t: Target) -> OltHealth:
         cpu = await client.walk(t, CARD_CPU)

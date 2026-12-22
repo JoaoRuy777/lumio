@@ -1,4 +1,4 @@
-"""Comandos pedidos no painel (reiniciar ONU), executados aqui porque o coletor é
+"""Comandos pedidos no painel (reiniciar ONU, sinal ao vivo), executados aqui porque o coletor é
 quem está na rede do provedor e alcança as OLTs.
 
 A API avisa pelo Redis (lista lumio:commands:wake) que há comando novo; o coletor
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import asdict
 
 import httpx
 
@@ -42,44 +43,62 @@ class CommandRunner:
             self.redis = redis.from_url(redis_url, socket_timeout=interval + 10, socket_connect_timeout=10,
                                         socket_keepalive=True, health_check_interval=30)
 
-    async def execute(self, cmd: dict) -> tuple[bool, str | None]:
+    async def execute(self, cmd: dict) -> tuple[bool, str | None, dict | None]:
+        """(deu certo, erro, leitura). Ação desconhecida é recusada: nunca cai no reinício."""
         target = Target(cmd["host"], cmd["snmp_port"], cmd["community"], self.timeout, 1)
         try:
             driver = DRIVERS.get(cmd.get("vendor") or "")
             if driver is None:
                 sys_oid = (await self.client.get(target, SYS_OBJECT_ID))[SYS_OBJECT_ID]
                 driver = detect(tuple(sys_oid))
+            if cmd["action"] == "signal":
+                return await self._signal(driver, target, cmd)
+            if cmd["action"] != "reboot":
+                return False, f"o coletor não conhece o comando {cmd['action']}", None
             if driver is None or not hasattr(driver, "reboot_onu"):
-                return False, "fabricante da OLT sem suporte a reinício"
+                return False, "fabricante da OLT sem suporte a reinício", None
             await driver.reboot_onu(self.client, target, cmd["pon"], cmd["onu_index"])
-            return True, None
+            return True, None, None
         except SnmpError as e:
             msg = str(e)
             if "noAccess" in msg or "notWritable" in msg or "authorization" in msg.lower():
                 msg = f"a OLT recusou o comando ({msg}); confira a community de escrita no cadastro da OLT"
             elif "timeout" in msg.lower() or "No SNMP response" in msg:
                 msg = "a OLT não respondeu (sem resposta SNMP)"
-            return False, msg
+            return False, msg, None
         except Exception as e:  # noqa: BLE001 - qualquer falha vira resultado, o coletor segue
             log.exception("comando %s falhou", cmd.get("id"))
-            return False, f"erro no coletor: {type(e).__name__}"
+            return False, f"erro no coletor: {type(e).__name__}", None
+
+    async def _signal(self, driver, target: Target, cmd: dict) -> tuple[bool, str | None, dict | None]:
+        if driver is None:
+            return False, "fabricante da OLT sem suporte à consulta de sinal", None
+        s = await driver.onu_signal(self.client, target, cmd["pon"], cmd["onu_index"])
+        if s is None:
+            return False, "a OLT não tem mais ONU nesta posição (foi removida ou mudou de porta)", None
+        if cmd.get("serial") and s.serial and s.serial.upper() != cmd["serial"].upper():
+            return False, f"nesta posição da OLT agora está outra ONU ({s.serial})", None
+        return True, None, asdict(s)
 
     async def run_once(self) -> int:
         """Pega os pendentes, executa e devolve o resultado. Retorna quantos executou."""
         resp = await self.http.post(self.claim_url, headers=self.headers)
         resp.raise_for_status()
         commands = resp.json()
-        for cmd in commands:
-            ok, error = await self.execute(cmd)
-            log.info("%s da ONU %s (%s %s #%s): %s", cmd["action"], cmd.get("serial"), cmd["olt_name"], cmd["pon"],
-                     cmd["onu_index"], "ok" if ok else error)
-            try:
-                r = await self.http.post(self.result_url.format(id=cmd["id"]), headers=self.headers,
-                                         json={"ok": ok, "error": error})
-                r.raise_for_status()
-            except httpx.HTTPError as e:
-                log.warning("não consegui informar o resultado do comando %s: %s", cmd["id"], e)
+        # juntos: uma OLT sem resposta não segura a consulta de sinal das outras
+        await asyncio.gather(*(self._run(cmd) for cmd in commands))
         return len(commands)
+
+    async def _run(self, cmd: dict) -> None:
+        ok, error, result = await self.execute(cmd)
+        log.info("%s da ONU %s (%s %s #%s): %s", cmd["action"], cmd.get("serial"), cmd["olt_name"], cmd["pon"],
+                 cmd["onu_index"], "ok" if ok else error)
+        try:
+            r = await self.http.post(self.result_url.format(id=cmd["id"]), headers=self.headers,
+                                     json={"ok": ok, "error": error, "result": result})
+            r.raise_for_status()
+        except httpx.HTTPError as e:
+            log.warning("não consegui informar o resultado do comando %s: %s", cmd["id"], e)
 
     async def wait(self) -> None:
         if self.redis is None:

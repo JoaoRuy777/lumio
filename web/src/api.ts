@@ -892,6 +892,16 @@ export interface OnuCommand {
   finished_at: string | null;
 }
 
+/** Consulta de sinal ao vivo (o coletor lê a ONU na OLT na hora). */
+export interface OnuSignal {
+  id: string;
+  status: "pending" | "sent" | "done" | "failed";
+  error: string | null;
+  result: { serial: string; online: boolean; rx_dbm: number | null; tx_dbm: number | null; cause: string | null } | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
 export interface AtRiskOnu {
   onu_id: string;
   serial: string | null;

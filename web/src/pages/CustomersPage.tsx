@@ -13,6 +13,7 @@ import {
   type Page,
 } from "../api";
 import { STATE_COLOR, STATE_LABEL } from "../mapStates";
+import { OnuSignal } from "../components/OnuSignal";
 import { Button, Card, EmptyState, inputClass, Loading, Pager, td, th } from "../components/ui";
 import { dbm } from "../format";
 
@@ -336,6 +337,7 @@ export function CustomersPage({ me }: { me: Me }) {
                       <td className={td}>
                         <StateDot state={c.state} />
                         {c.rx_dbm !== null && c.state !== "offline" && <p className="text-xs text-slate-500">{dbm(c.rx_dbm)}</p>}
+                        {c.onu_id && <OnuSignal onuId={c.onu_id} compact />}
                         {c.ticket_id && (
                           <Link to={`/alarms/${c.ticket_id}`} className="text-xs font-medium text-brand-600 hover:underline">
                             ver chamado

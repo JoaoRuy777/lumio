@@ -6,6 +6,7 @@ import { acsLink, api, query, type AtRiskOnu, type Alarm, type Customer, type Me
 import { AlarmTable } from "../components/AlarmTable";
 import { OnuAcs } from "../components/OnuAcs";
 import { OnuReboot } from "../components/OnuReboot";
+import { OnuSignal } from "../components/OnuSignal";
 import { RxChart, type Outage } from "../components/RxChart";
 import { Card, Loading } from "../components/ui";
 import { ago, dateTime, dbm, RX_LIMIT_DBM } from "../format";
@@ -121,7 +122,8 @@ export function OnuPage() {
             </Link>{" "}
             · PON {o.pon} · ONU {o.onu_index}
           </p>
-          <div className="w-full max-w-md sm:w-auto">
+          <div className="flex w-full max-w-xl flex-wrap items-start gap-3 sm:w-auto">
+            <OnuSignal key={o.id} onuId={o.id} />
             <OnuReboot onuId={o.id} online={o.online} />
           </div>
         </div>

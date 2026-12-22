@@ -30,6 +30,17 @@ class OnuOptical:
 
 
 @dataclass
+class OnuSignal:
+    """Leitura de uma ONU só, na hora (botão "Consultar sinal" do painel)."""
+
+    serial: str              # serial que a OLT tem nessa posição (confere se ainda é a mesma ONU)
+    online: bool
+    rx_dbm: float | None     # None quando a ONU está offline
+    tx_dbm: float | None
+    cause: str | None = None
+
+
+@dataclass
 class OltHealth:
     cpu: float | None
     temperature: float | None
@@ -57,6 +68,11 @@ class TrapEvent:
     cause: str | None = None     # onu_offline: por que caiu
 
 
+def present(value: object) -> bool:
+    """GET de OID que não existe (ONU fora da OLT) volta como NoSuchInstance/NoSuchObject, não como erro."""
+    return type(value).__name__ not in ("NoSuchInstance", "NoSuchObject", "EndOfMibView", "Null")
+
+
 class Driver(Protocol):
     name: str
 
@@ -64,6 +80,7 @@ class Driver(Protocol):
     async def info(self, client: SnmpClient, t: Target) -> OltInfo: ...
     async def onu_status(self, client: SnmpClient, t: Target) -> list[OnuStatus]: ...
     async def onu_optical(self, client: SnmpClient, t: Target) -> list[OnuOptical]: ...
+    async def onu_signal(self, client: SnmpClient, t: Target, pon: str, onu: int) -> OnuSignal | None: ...
     async def health(self, client: SnmpClient, t: Target) -> OltHealth: ...
     async def reboot_onu(self, client: SnmpClient, t: Target, pon: str, onu: int) -> None: ...
     def parse_trap(self, trap_oid: Oid, binds: dict[Oid, object]) -> TrapEvent | None: ...

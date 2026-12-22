@@ -8,7 +8,7 @@ são as de laboratório do simulador.
 from __future__ import annotations
 
 from ..snmp import Oid, SnmpClient, Target
-from .base import OltHealth, OltInfo, OnuOptical, OnuStatus, TrapEvent
+from .base import OltHealth, OltInfo, OnuOptical, OnuSignal, OnuStatus, TrapEvent, present
 
 SYS_DESCR = (1, 3, 6, 1, 2, 1, 1, 1, 0)
 SYS_UPTIME = (1, 3, 6, 1, 2, 1, 1, 3, 0)
@@ -123,6 +123,20 @@ class HuaweiDriver:
             t_val = tx.get(ONT_TX_POWER + (ifx, onu))
             out.append(OnuOptical(pon_name(ifx), onu, _power(value), _power(t_val) if t_val is not None else None))
         return out
+
+    async def onu_signal(self, client: SnmpClient, t: Target, pon: str, onu: int) -> OnuSignal | None:
+        at = (pon_ifindex(pon), onu)
+        v = await client.get(t, *(base + at for base in (ONT_RUN_STATUS, ONT_SN, ONT_RX_POWER, ONT_TX_POWER, ONT_DOWN_CAUSE)))
+        status, serial, rx, tx, cause = (v.get(base + at) for base in
+                                         (ONT_RUN_STATUS, ONT_SN, ONT_RX_POWER, ONT_TX_POWER, ONT_DOWN_CAUSE))
+        if status is None or not present(status):
+            return None
+        online = int(status) == 1
+        return OnuSignal(
+            _serial(serial) if serial is not None and present(serial) else "", online,
+            _power(rx) if online and rx is not None and present(rx) else None,
+            _power(tx) if online and tx is not None and present(tx) else None,
+            down_cause(cause) if not online and cause is not None and present(cause) else None)
 
     async def health(self, client: SnmpClient, t: Target) -> OltHealth:
         cpu = await client.walk(t, CPU_USAGE)
