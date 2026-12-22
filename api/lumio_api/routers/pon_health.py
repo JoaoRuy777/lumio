@@ -23,7 +23,7 @@ router = APIRouter(tags=["rede"])
 Verdict = Literal["down", "unstable", "attention", "stable"]
 VERDICT_ORDER = {"down": 0, "unstable": 1, "attention": 2, "stable": 3}
 RX_WEAK_DBM = trend.RX_WARN_DBM     # -23 dBm: atenção
-RX_LOW_DBM = trend.RX_LIMIT_DBM     # -25 dBm: alarme de sinal baixo
+RX_LOW_DBM = trend.RX_LIMIT_DBM     # -25 dBm: sinal fraco
 
 Hours = Annotated[int, Query(ge=1, le=168, description="janela, em horas, até agora")]
 
@@ -76,7 +76,7 @@ class PonHealth(BaseModel):
     onus: list[OnuDrops]             # as que mais caíram (até 15)
     rx_avg: float | None
     rx_weak: int                     # online com sinal abaixo de -23 dBm (atenção)
-    rx_low: int                      # abaixo de -25 dBm (alarme de sinal baixo)
+    rx_low: int                      # abaixo de -25 dBm
 
 
 class PonHealthItem(BaseModel):

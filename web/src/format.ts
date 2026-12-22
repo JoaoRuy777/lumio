@@ -1,6 +1,6 @@
 import type { AlarmKind, Cause, Severity } from "./api";
 
-export const RX_LIMIT_DBM = -25; // mesmo limite do worker (alarme de sinal baixo)
+export const RX_LIMIT_DBM = -25; // sinal fraco nas telas; o alarme abre em -27 (worker)
 export const RX_WARN_DBM = -23; // atenção: a 2 dB do limite
 
 export const kindLabel: Record<AlarmKind, string> = {

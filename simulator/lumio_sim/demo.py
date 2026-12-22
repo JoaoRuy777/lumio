@@ -38,7 +38,7 @@ CASES: dict[str, tuple[str, list[dict]]] = {
                        "(aparece em \"Sinal piorando\" depois de ~6 leituras de potência)",
                        [{"type": "degrade", "olt": "olt-zona-norte", "pon": "0/1/1", "onu": onu,
                          "rate_db_per_min": 0.02, "target_dbm": -24.5} for onu in (10, 11, 12)]),
-    "sinal-baixo": ("AVISO: sinal de 4 ONUs da olt-zona-norte caindo até -31 dBm (alarme ao passar de -25 dBm, ~2 min)",
+    "sinal-baixo": ("AVISO: sinal de 4 ONUs da olt-zona-norte caindo até -31 dBm (alarme ao passar de -27 dBm, ~2 min)",
                     [{"type": "degrade", "olt": "olt-zona-norte", "pon": pon, "onu": onu,
                       "rate_db_per_min": 4.0, "target_dbm": -31.0}
                      for pon, onu in (("0/1/0", 5), ("0/1/0", 6), ("0/1/1", 20), ("0/1/1", 21))]),

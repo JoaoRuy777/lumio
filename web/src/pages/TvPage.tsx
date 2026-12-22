@@ -63,7 +63,7 @@ function Tv({ me }: { me: Me }) {
   const overview = useQuery({ queryKey: ["overview"], queryFn: () => api<Overview>("/overview"), refetchInterval: 30_000 });
   const alarms = useQuery({
     queryKey: ["alarms", "tv"],
-    queryFn: () => api<Page<Alarm>>(`/alarms${query({ status: "open", limit: 10 })}`),
+    queryFn: () => api<Page<Alarm>>(`/alarms${query({ status: "open", queue: "main", limit: 10 })}`),
     refetchInterval: 30_000,
   });
   const net = useNetworkSummary();

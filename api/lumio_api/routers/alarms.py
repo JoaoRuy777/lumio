@@ -15,6 +15,7 @@ from uuid import UUID
 import asyncpg
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
 
+from ..alarm_queue import BACKGROUND, Queue
 from ..deps import TenantDb, User
 from ..schemas import AlarmOut, AlarmPage, AssignIn, CloseIn, NoteIn, Severity, TimelineItem
 
@@ -60,7 +61,7 @@ def to_alarm(row: asyncpg.Record) -> AlarmOut:
 async def fetch_alarms(db: asyncpg.Connection, *, status_: StatusFilter = "open", severity: list[str] | None = None,
                        olt_id: UUID | None = None, onu_id: UUID | None = None, parent_id: UUID | None = None,
                        top_level: bool = True, since: datetime | None = None, until: datetime | None = None,
-                       assigned_to: UUID | None = None, work_open: bool | None = None,
+                       assigned_to: UUID | None = None, work_open: bool | None = None, queue: Queue = "all",
                        limit: int = 50, offset: int = 0) -> AlarmPage:
     where, args = [], []
 
@@ -88,6 +89,8 @@ async def fetch_alarms(db: asyncpg.Connection, *, status_: StatusFilter = "open"
         where.append("a.work_closed_at IS NULL")
     elif work_open is False:
         where.append("a.work_closed_at IS NOT NULL")
+    if queue != "all":
+        where.append(BACKGROUND if queue == "background" else f"NOT {BACKGROUND}")
     if since:
         add("a.created_at >= ?", since)
     if until:
@@ -121,6 +124,8 @@ async def list_alarms(
     since: Annotated[datetime | None, Query(alias="from")] = None,
     until: Annotated[datetime | None, Query(alias="to")] = None,
     mine: Annotated[bool, Query(description="só os chamados comigo ainda não encerrados (ignora status)")] = False,
+    queue: Annotated[Queue, Query(description="main: o que pede ação; background: já existia, sem cliente ou "
+                                              "online em outra posição")] = "all",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> AlarmPage:
@@ -128,7 +133,7 @@ async def list_alarms(
         return await fetch_alarms(db, status_="all", severity=severity, assigned_to=user.user_id, work_open=True,
                                   since=since, until=until, limit=limit, offset=offset)
     return await fetch_alarms(db, status_=status_, severity=severity, olt_id=olt_id, onu_id=onu_id,
-                              parent_id=parent_id, since=since, until=until, limit=limit, offset=offset)
+                              parent_id=parent_id, since=since, until=until, queue=queue, limit=limit, offset=offset)
 
 
 @router.get("/{alarm_id}", response_model=AlarmOut)

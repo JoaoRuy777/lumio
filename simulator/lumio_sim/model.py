@@ -131,7 +131,7 @@ class Network:
         self.rng = random.Random(seed)
         # Limiares usados só para gerar traps de sinal degradado; as faixas
         # de alarme de verdade ficam na Lumio, não no equipamento.
-        self.thresholds = {"rx_low": -25.0, **(thresholds or {})}
+        self.thresholds = {"rx_low": -27.0, **(thresholds or {})}
         self._degraded: set[tuple[str, str, int]] = set()
         # Sobe a cada mudança; o agente SNMP usa para saber quando refazer a tabela de OIDs.
         self.version = 0

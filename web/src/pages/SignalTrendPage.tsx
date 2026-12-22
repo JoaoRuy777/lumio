@@ -22,7 +22,7 @@ export function timeToLimit(days: number): string {
     : `${Math.round(days)} ${Math.round(days) === 1 ? "dia" : "dias"}`;
 }
 
-/** Todas as ONUs com sinal piorando (devem passar do limite de alarme em até 7 dias). */
+/** Todas as ONUs com sinal piorando (devem passar do limite recomendado em até 7 dias). */
 export function SignalTrendPage() {
   const rowLink = useRowLink();
   const risk = useQuery({
@@ -69,7 +69,7 @@ export function SignalTrendPage() {
         <h1 className="text-2xl font-bold tracking-tight">Sinal piorando</h1>
         <p className="mt-1 max-w-3xl text-sm text-slate-600">
           ONUs que ainda funcionam, mas cujo sinal está caindo rápido o bastante
-          para passar do limite de alarme ({RX_LIMIT_DBM} dBm) em até 7 dias,
+          para passar do limite recomendado ({RX_LIMIT_DBM} dBm) em até 7 dias,
           pela tendência das últimas 24 h. Agir agora (limpar conector, trocar
           cordão, revisar emenda) evita o cliente cair.
         </p>

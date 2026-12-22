@@ -28,6 +28,7 @@ import asyncpg
 import httpx
 
 from . import reports, trend
+from .alarm_queue import OPEN_MAIN
 from .assistant_privacy import fold, fold_sql, protect
 from .reports import BRT, KIND_LABEL, SEVERITY_LABEL
 
@@ -161,12 +162,12 @@ async def tool_resumo_rede(db, vault, args) -> dict:
                              "count(*) FILTER (WHERE online IS FALSE) AS offline, "
                              f"count(*) FILTER (WHERE online AND rx_dbm < {trend.RX_LIMIT_DBM}) AS sinal_baixo FROM onus")
     sev = {r["severity"]: r["count"] for r in await db.fetch(
-        "SELECT severity, count(*) FROM alarms WHERE status <> 'cleared' AND parent_id IS NULL GROUP BY severity")}
+        f"SELECT a.severity, count(*) FROM alarms a WHERE {OPEN_MAIN} GROUP BY a.severity")}
     return {
         "onus": dict(onus),
         "alarmes_abertos": {SEVERITY_LABEL[k]: sev.get(k, 0) for k in SEVERITY_LABEL},
         "sem_responsavel": await db.fetchval(
-            "SELECT count(*) FROM alarms WHERE status <> 'cleared' AND parent_id IS NULL AND assigned_to IS NULL"),
+            f"SELECT count(*) FROM alarms a WHERE {OPEN_MAIN} AND a.assigned_to IS NULL"),
         "clientes_cadastrados": await db.fetchval("SELECT count(*) FROM customers"),
         "clientes_sem_servico": await db.fetchval(f"SELECT count(*) FROM ({OFFLINE_SQL}) t"),
         "onus_com_sinal_piorando": await _worsening(db),
@@ -182,6 +183,7 @@ async def tool_listar_alarmes(db, vault, args) -> dict:
     status_ = "cleared" if args.get("encerrados") else "open"
     since = datetime.now(timezone.utc) - timedelta(hours=int(args.get("ultimas_horas") or 24)) if status_ == "cleared" else None
     page = await fetch_alarms(db, status_=status_, severity=severity, since=since,
+                              queue="all" if status_ == "cleared" else "main",
                               limit=min(int(args.get("limite") or 15), 30))
     items = [_alarm(a, vault) for a in page.items]
     await _hide_reasons(db, vault, items, "em_manutencao")
@@ -296,7 +298,7 @@ async def tool_sinal_onu(db, vault, args) -> dict:
     return {
         "onu": _where(onu["olt"], onu["pon"], onu["onu_index"]), "serial": onu["serial"],
         "cliente": vault.token("CLIENTE", onu["cliente"]), "online": onu["online"], "sinal_atual_dbm": onu["rx_dbm"],
-        "limite_alarme_dbm": trend.RX_LIMIT_DBM, f"ultimas_{hours}h": {k: (round(v, 2) if isinstance(v, float) else v) for k, v in stats.items()},
+        "limite_recomendado_dbm": trend.RX_LIMIT_DBM, "limite_alarme_dbm": trend.RX_ALARM_DBM, f"ultimas_{hours}h": {k: (round(v, 2) if isinstance(v, float) else v) for k, v in stats.items()},
         "previsao": {"dias_ate_o_limite": round(risk["days_to_limit"], 1)} if risk else None,
     }
 

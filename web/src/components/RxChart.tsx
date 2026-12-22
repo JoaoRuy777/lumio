@@ -4,7 +4,7 @@ import type { Readings } from "../api";
 import { dateTime, dbm, RX_LIMIT_DBM } from "../format";
 
 // Uma série só: o título nomeia, sem caixa de legenda. Linha de 2 px na cor
-// da série 1; o limite de alarme é uma linha de referência rotulada.
+// da série 1; o limite é uma linha de referência rotulada.
 const SERIES = "#0e9f8e";
 const LIMIT = "#d03b3b";
 // cores pelas variáveis do tema: o gráfico acompanha o modo noturno
@@ -103,7 +103,7 @@ export function RxChart({ readings, hours, outages = [] }: { readings: Readings;
                 y={RX_LIMIT_DBM}
                 stroke={LIMIT}
                 strokeDasharray="4 4"
-                label={{ value: `limite de alarme ${RX_LIMIT_DBM} dBm`, position: "insideTopLeft", fill: "var(--color-slate-600)", fontSize: 12 }}
+                label={{ value: `limite recomendado ${RX_LIMIT_DBM} dBm`, position: "insideTopLeft", fill: "var(--color-slate-600)", fontSize: 12 }}
               />
               <Tooltip
                 cursor={{ stroke: "var(--color-slate-400)", strokeWidth: 1 }}

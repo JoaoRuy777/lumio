@@ -33,7 +33,7 @@ from . import trend
 from .mapcity import city_key
 from .reports import BRT, Period, _csv, _num, pct
 
-RX_LOW = trend.RX_LIMIT_DBM        # -25 dBm: alarme de sinal baixo
+RX_LOW = trend.RX_LIMIT_DBM        # -25 dBm: sinal fraco
 RX_WARN = trend.RX_WARN_DBM        # -23 dBm: atenção, ainda funciona, mas perto do limite
 RECURRENT = 3                      # quedas no período para "cliente com quedas repetidas"
 PON_LIMIT = 128                    # ONUs por PON GPON (Huawei e FiberHome)

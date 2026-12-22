@@ -9,7 +9,7 @@ from lumio_worker.rules import AlarmRef
 
 
 @pytest.mark.parametrize("rx, expected", [
-    (None, None), (-20.0, "clear"), (-24.0, "clear"), (-24.5, None), (-25.0, None), (-25.01, "open"), (-26.5, "open"),
+    (None, None), (-20.0, "clear"), (-26.0, "clear"), (-26.5, None), (-27.0, None), (-27.01, "open"), (-28.5, "open"),
     (-35.0, "open"),
 ])
 def test_histerese_do_sinal(rx, expected):

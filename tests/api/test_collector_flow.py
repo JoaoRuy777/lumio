@@ -142,7 +142,10 @@ async def test_onu_ja_offline_no_cadastro_gera_alarme_na_primeira_coleta(app, cl
             await asyncio.sleep(0.02)
         assert await alarm_opened()
         olt = (await client.get("/api/olts", headers=headers)).json()["items"][0]
-        assert (olt["onus_online"], olt["active_alarms"]) == (15, 1)
+        # já estava offline na primeira leitura: fica aberto, mas fora da fila principal
+        assert (olt["onus_online"], olt["active_alarms"]) == (15, 0)
+        [old] = (await client.get("/api/alarms", headers=headers, params={"queue": "background"})).json()["items"]
+        assert (old["kind"], old["onu_index"]) == ("onu_offline", 5)
     finally:
         await registry.close()
         await sink.redis.aclose()

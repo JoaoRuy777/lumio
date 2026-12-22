@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from .. import mapcity, mapdistrict, trend
 from ..audit import audit
 from ..db import tenant_tx
+from ..alarm_queue import OPEN_MAIN
 from ..deps import Admin, TenantDb, User, settings
 from .ctos import CTO_GROUP, CTO_SELECT, cto_state
 
@@ -451,7 +452,7 @@ async def _build_base(db) -> MapBase:
             "SELECT o.id, o.name, o.lat, o.lon, o.reachable, "
             "(SELECT count(*) FROM onus n WHERE n.olt_id = o.id) AS onus_total, "
             "(SELECT count(*) FROM onus n WHERE n.olt_id = o.id AND n.online) AS onus_online, "
-            "(SELECT count(*) FROM alarms a WHERE a.olt_id = o.id AND a.status <> 'cleared' AND a.parent_id IS NULL) "
+            f"(SELECT count(*) FROM alarms a WHERE a.olt_id = o.id AND {OPEN_MAIN}) "
             "AS open_alarms FROM olts o ORDER BY o.name"):
         lat, lon, located = o["lat"], o["lon"], o["lat"] is not None and o["lon"] is not None
         acc = sums.get(str(o["id"]))

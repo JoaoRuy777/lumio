@@ -20,7 +20,7 @@ export function OltPage() {
   });
   const alarms = useQuery({
     queryKey: ["alarms", "olt", id],
-    queryFn: () => api<Page<Alarm>>(`/alarms${query({ olt_id: id })}`),
+    queryFn: () => api<Page<Alarm>>(`/alarms${query({ olt_id: id, queue: "main" })}`),
     refetchInterval: 30_000,
   });
 

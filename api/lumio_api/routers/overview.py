@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter
 
 from .. import trend
+from ..alarm_queue import BACKGROUND, OPEN_MAIN
 from ..deps import TenantDb, User
 from ..schemas import CollectionHealth, Overview, OverviewHistory
 from .alarms import fetch_alarms
@@ -14,7 +15,7 @@ from .olts import LATE_FACTOR, OLT_SELECT, collection_status
 
 router = APIRouter(prefix="/overview", tags=["painel"])
 
-RX_LOW_DBM = trend.RX_LIMIT_DBM      # mesmo limite do worker (worker/lumio_worker/rules.py)
+RX_LOW_DBM = trend.RX_LIMIT_DBM      # sinal fraco; o alarme abre mais embaixo (RX_ALARM_DBM)
 
 
 @router.get("", response_model=Overview)
@@ -30,12 +31,11 @@ async def overview(user: User, db: TenantDb) -> Overview:
         "count(*) FILTER (WHERE online AND rx_dbm < $1) AS rx_low FROM onus", RX_LOW_DBM)
 
     alarms = {"critical": 0, "major": 0, "minor": 0, "warning": 0}
-    for row in await db.fetch("SELECT severity, count(*) FROM alarms WHERE status <> 'cleared' "
-                              "AND parent_id IS NULL GROUP BY severity"):
+    for row in await db.fetch(f"SELECT a.severity, count(*) FROM alarms a WHERE {OPEN_MAIN} GROUP BY a.severity"):
         alarms[row["severity"]] = row["count"]
     alarms["total"] = sum(alarms.values())
 
-    recent = await fetch_alarms(db, status_="open", limit=8)
+    recent = await fetch_alarms(db, status_="open", queue="main", limit=8)
     return Overview(
         olts=olts,
         onus={k: onus[k] for k in ("total", "online", "offline", "unknown")},
@@ -59,11 +59,15 @@ async def overview(user: User, db: TenantDb) -> Overview:
 # Não há tabela de "estado a cada hora": tudo sai da linha de vida dos alarmes
 # (aberto em created_at, encerrado em cleared_at). ONUs offline = alarmes
 # onu_offline (os de dentro de um rompimento também) ativos naquele instante.
-HISTORY_SQL = """
+HISTORY_SQL = f"""
     WITH h AS (
         SELECT t, least(t + interval '1 hour', now()) AS p
         FROM generate_series(date_trunc('hour', now()) - interval '23 hours', date_trunc('hour', now()),
                              interval '1 hour') AS t
+    ), q AS MATERIALIZED (        -- "em aberto" segue a fila principal, como o total da tela
+        SELECT a.created_at, a.cleared_at FROM alarms a
+         WHERE a.parent_id IS NULL AND (a.cleared_at IS NULL OR a.cleared_at > now() - interval '24 hours')
+           AND NOT {BACKGROUND}
     )
     SELECT h.t,
            (SELECT count(*) FILTER (WHERE a.severity = 'critical') FROM alarms a
@@ -72,8 +76,8 @@ HISTORY_SQL = """
              WHERE a.parent_id IS NULL AND a.created_at >= h.t AND a.created_at < h.t + interval '1 hour') AS major,
            (SELECT count(*) FILTER (WHERE a.severity IN ('minor', 'warning')) FROM alarms a
              WHERE a.parent_id IS NULL AND a.created_at >= h.t AND a.created_at < h.t + interval '1 hour') AS other,
-           (SELECT count(*) FROM alarms a
-             WHERE a.parent_id IS NULL AND a.created_at <= h.p AND (a.cleared_at IS NULL OR a.cleared_at > h.p)) AS open,
+           (SELECT count(*) FROM q
+             WHERE q.created_at <= h.p AND (q.cleared_at IS NULL OR q.cleared_at > h.p)) AS open,
            (SELECT count(DISTINCT a.onu_id) FROM alarms a
              WHERE a.kind = 'onu_offline' AND a.created_at <= h.p
                AND (a.cleared_at IS NULL OR a.cleared_at > h.p)) AS onus_offline

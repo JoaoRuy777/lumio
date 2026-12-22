@@ -11,19 +11,20 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from .. import snmp
 from ..audit import audit
+from ..alarm_queue import OPEN_MAIN
 from ..deps import Admin, TenantDb, User, cipher, settings
 from ..schemas import (ConnectionTest, DiscoveryOut, OltCreate, OltList, OltOut, OltSaved, OltUpdate, PlanUsage,
                        SnmpAccess)
 
 router = APIRouter(prefix="/olts", tags=["OLTs"])
 
-OLT_SELECT = """
+OLT_SELECT = f"""
     SELECT o.*, o.community_enc IS NOT NULL AS has_community, o.community_write_enc IS NOT NULL AS has_community_write,
         (o.cli_user IS NOT NULL AND o.cli_password_enc IS NOT NULL) AS has_cli,
         (SELECT count(*) FROM pon_ports p WHERE p.olt_id = o.id) AS pon_ports,
         (SELECT count(*) FROM onus n WHERE n.olt_id = o.id) AS onus_total,
         (SELECT count(*) FROM onus n WHERE n.olt_id = o.id AND n.online) AS onus_online,
-        (SELECT count(*) FROM alarms a WHERE a.olt_id = o.id AND a.status <> 'cleared' AND a.parent_id IS NULL)
+        (SELECT count(*) FROM alarms a WHERE a.olt_id = o.id AND {OPEN_MAIN})
             AS active_alarms
     FROM olts o
 """

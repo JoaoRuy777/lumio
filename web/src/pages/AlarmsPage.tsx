@@ -11,6 +11,7 @@ const SEVERITIES: Severity[] = ["critical", "major", "minor", "warning"];
 const TABS = [
   { key: "open", label: "Abertos" },
   { key: "mine", label: "Meus atendimentos" },
+  { key: "background", label: "Fora da fila" },
   { key: "cleared", label: "Histórico" },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
@@ -18,7 +19,7 @@ type Tab = (typeof TABS)[number]["key"];
 export function AlarmsPage() {
   const [params, setParams] = useSearchParams();
   const raw = params.get("status");
-  const tab: Tab = raw === "cleared" || raw === "mine" ? raw : "open";
+  const tab: Tab = raw === "cleared" || raw === "mine" || raw === "background" ? raw : "open";
   const severity = params.getAll("severity") as Severity[];
   const offset = Number(params.get("offset") ?? 0);
   // link antigo (?chamado=), de quando o chamado abria num painel ao lado: vai para a tela dele
@@ -28,7 +29,7 @@ export function AlarmsPage() {
     queryKey: ["alarms", tab, severity, offset],
     queryFn: () =>
       api<Page<Alarm>>(
-        `/alarms${query(tab === "mine" ? { mine: true, severity, limit: LIMIT, offset } : { status: tab, severity, limit: LIMIT, offset })}`,
+        `/alarms${query(tab === "mine" ? { mine: true, severity, limit: LIMIT, offset } : tab === "cleared" ? { status: tab, severity, limit: LIMIT, offset } : { status: "open", queue: tab === "open" ? "main" : "background", severity, limit: LIMIT, offset })}`,
       ),
     refetchInterval: 30_000,
   });
@@ -116,6 +117,13 @@ export function AlarmsPage() {
           )}
         </fieldset>
       </div>
+
+      {tab === "background" && (
+        <p className="text-sm text-slate-600">
+          Alarmes abertos que não pedem ação agora: a falha já existia quando a Lumio leu a ONU pela primeira vez, a ONU não tem cliente no
+          cadastro ou está online em outra porta. Quem assumir um deles o leva de volta para <b>Abertos</b>.
+        </p>
+      )}
 
       <Card className="min-w-0">
           {isPending ? (

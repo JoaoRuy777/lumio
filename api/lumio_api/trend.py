@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import asyncpg
 
-RX_LIMIT_DBM = -25.0         # mesmo limite do alarme de sinal baixo (worker/lumio_worker/rules.py)
+RX_LIMIT_DBM = -25.0         # sinal fraco nas telas, relatórios e previsão
+RX_ALARM_DBM = -27.0         # abre o alarme de sinal baixo (worker/lumio_worker/rules.py)
 RX_WARN_DBM = -23.0          # atenção: ainda funciona, mas a 2 dB do limite
 WINDOW_H = 24
 MIN_POINTS = 6

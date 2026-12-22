@@ -213,6 +213,9 @@ cd web && npx playwright install chromium && npx playwright test   # o mesmo no 
 - **Deduplicação**: no máximo um alarme aberto por tipo e objeto (OLT, PON ou
   ONU). Evento repetido só incrementa `occurrences`. Depois de encerrado, uma
   nova falha abre um alarme novo.
+- **Fila principal**: a central mostra o que pede ação. Falha que já existia na primeira
+  leitura, ONU sem cliente e ONU online em outra posição ficam em "Fora da fila"
+  (`api/lumio_api/alarm_queue.py`).
 - **Rompimento de fibra**: as ONUs da PON ficam ligadas ao alarme de
   rompimento por `parent_id`, para o dashboard mostrar um problema só.
 - Os limites ficam em `worker/lumio_worker/rules.py`.
@@ -354,7 +357,7 @@ snmpwalk -v2c -c public 127.0.0.1:16101 1.3.6.1.4.1.2011.6.128.1.1.2.51.1.4
 | --- | --- | --- |
 | `onu_down` | `olt`, `pon`, `onu`, `cause` | ONU fica offline e envia trap |
 | `onu_up` | `olt`, `pon`, `onu` | ONU volta |
-| `degrade` | `olt`, `pon`, `onu`, `rate_db_per_min`, `target_dbm` | Sinal cai aos poucos; trap ao passar de -25 dBm |
+| `degrade` | `olt`, `pon`, `onu`, `rate_db_per_min`, `target_dbm` | Sinal cai aos poucos; trap ao passar de -27 dBm |
 | `fiber_cut` | `olt`, `pon` | Todas as ONUs da porta caem juntas |
 | `olt_down` | `olt` | OLT para de responder SNMP (sem trap) |
 | `overload` | `olt`, `cpu` | CPU alta e trap |

@@ -10,11 +10,12 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
-# Potência óptica (dBm). Histerese: abre abaixo de -25 e só fecha a partir de -24,
+# Potência óptica (dBm). Histerese: abre abaixo de -27 e só fecha a partir de -26,
 # para um sinal oscilando na fronteira não abrir/fechar alarme a cada leitura.
-# O mesmo limite está na API (api/lumio_api/trend.py) e na tela (web/src/format.ts).
-RX_LOW_OPEN_DBM = -25.0
-RX_LOW_CLEAR_DBM = -24.0
+# Entre -25 e -27 o sinal é fraco: aparece nas telas e relatórios, sem abrir alarme
+# (RX_LIMIT_DBM em api/lumio_api/trend.py e web/src/format.ts).
+RX_LOW_OPEN_DBM = -27.0
+RX_LOW_CLEAR_DBM = -26.0
 
 # CPU da OLT (%), também com histerese
 CPU_HIGH_OPEN = 85.0
