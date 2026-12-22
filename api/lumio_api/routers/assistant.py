@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from .. import assistant
+from ..assistant_privacy import protect
 from ..audit import audit
 from ..deps import TenantDb, User, settings
 from ..reports import BRT
@@ -71,7 +72,9 @@ async def chat(body: ChatIn, user: User, db: TenantDb, request: Request) -> Chat
                             f"limite de {assistant.DAILY_LIMIT} perguntas por dia atingido; volta amanhã")
 
     vault = assistant.Vault(dict(body.mapping))
-    history = [{"role": m.role, "text": vault.mask(m.text)} for m in body.messages]
+    # pergunta: procura nome, endereço, telefone... mesmo na 1ª vez que aparece; resposta anterior: o que já tem marcador
+    asked = iter(await protect(db, vault, [m.text for m in body.messages if m.role == "user"]))
+    history = [{"role": m.role, "text": next(asked) if m.role == "user" else vault.mask(m.text)} for m in body.messages]
     tenant = await db.fetchval("SELECT name FROM tenants WHERE id = $1", user.tenant_id)
     transport = getattr(request.app.state, "ai_transport", None)       # testes: provedor falso
     async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=10), transport=transport) as http:      # passou disso, tenta o próximo modelo

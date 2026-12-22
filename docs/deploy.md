@@ -284,7 +284,9 @@ rede consultando os dados reais do provedor, só leitura.
 
 Privacidade (LGPD): nome, telefone e endereço de clientes e nomes de pessoas
 viram marcadores (`[CLIENTE_1]`) antes de sair para o Google; a API troca pelos
-valores reais só na resposta para quem perguntou. A pergunta não vai para o log
+valores reais só na resposta para quem perguntou. O que o operador digita também é
+conferido com o cadastro (clientes e usuários) antes de sair; um nome que não está no
+cadastro, ou com erro de digitação, pode passar. A pergunta não vai para o log
 de auditoria (só quais consultas foram feitas). Limite: 40 perguntas por
 usuário por dia.
 

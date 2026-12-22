@@ -43,8 +43,11 @@ async def overview(user: User, db: TenantDb) -> Overview:
         rx_trend=await db.fetchval(f"SELECT count(*) FROM ({trend.TREND_SQL}) t"),
         customers=await db.fetchval("SELECT count(*) FROM customers"),
         customers_offline=await db.fetchval(
-            "SELECT count(*) FROM customers c JOIN onus n ON n.tenant_id = c.tenant_id AND n.serial = c.onu_serial "
-            "WHERE n.online IS FALSE"),
+            # por cliente, não por registro: o mesmo serial pode ter um registro antigo offline
+            # (ONU que mudou de PON ou de OLT) e o atual online
+            "SELECT count(*) FROM (SELECT c.id FROM customers c "
+            "JOIN onus n ON n.tenant_id = c.tenant_id AND n.serial = c.onu_serial "
+            "GROUP BY c.id HAVING bool_or(n.online IS FALSE) AND NOT coalesce(bool_or(n.online), false)) t"),
         maintenance_active=await db.fetchval(
             "SELECT count(*) FROM maintenance_windows WHERE cancelled_at IS NULL AND starts_at <= now() AND ends_at > now()"),
         alarms=alarms,

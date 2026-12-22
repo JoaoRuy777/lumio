@@ -96,6 +96,8 @@ class MapOlt(BaseModel):
     open_alarms: int
 
 
+# Uma linha por cliente. O mesmo serial pode ter mais de um registro (ONU migrada que ficou na OLT
+# antiga): vale a online, depois a vista por último (a mesma regra de management.CUSTOMER_ONU).
 CUSTOMER_SELECT = """
     WITH open_tickets AS (
         SELECT DISTINCT ON (a.onu_id) a.onu_id, coalesce(a.parent_id, a.id) AS ticket_id
@@ -121,7 +123,9 @@ CUSTOMER_SELECT = """
                           (regexp_match(p.name, '([0-9]+)/([0-9]+)$'))[2]::int) <> (c.erp_slot, c.erp_pon)
                 THEN 'pon' END AS erp_diff
     FROM customers c
-    LEFT JOIN onus n ON n.tenant_id = c.tenant_id AND n.serial = c.onu_serial
+    LEFT JOIN (SELECT DISTINCT ON (tenant_id, serial) * FROM onus WHERE serial IS NOT NULL
+               ORDER BY tenant_id, serial, online DESC NULLS LAST, last_seen_at DESC NULLS LAST) n
+           ON n.tenant_id = c.tenant_id AND n.serial = c.onu_serial
     LEFT JOIN olts o ON o.id = n.olt_id
     LEFT JOIN pon_ports p ON p.id = n.pon_id
     LEFT JOIN open_tickets ot ON ot.onu_id = n.id
@@ -169,7 +173,8 @@ async def list_customers(
 
 @router.get("/onus/{onu_id}/customer", response_model=CustomerOut | None, summary="Cliente ligado à ONU")
 async def onu_customer(onu_id: UUID, user: User, db: TenantDb) -> CustomerOut | None:
-    row = await db.fetchrow(f"SELECT * FROM ({CUSTOMER_SELECT}) x WHERE x.onu_id = $1", onu_id)
+    row = await db.fetchrow(f"SELECT * FROM ({CUSTOMER_SELECT}) x "
+                            "WHERE x.serial = (SELECT serial FROM onus WHERE id = $1)", onu_id)
     return to_customer(row) if row else None
 
 

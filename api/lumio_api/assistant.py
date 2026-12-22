@@ -14,6 +14,7 @@ dados do provedor de quem pergunta, e não altera nada.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -27,13 +28,14 @@ import asyncpg
 import httpx
 
 from . import reports, trend
+from .assistant_privacy import fold, fold_sql, protect
 from .reports import BRT, KIND_LABEL, SEVERITY_LABEL
 
 log = logging.getLogger("lumio.assistant")
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 MAX_ROUNDS = 6                   # rodadas de ferramenta por pergunta
-DEADLINE_S = 55                  # tempo máximo por pergunta (a função da Vercel tem limite)
+DEADLINE_S = 55                  # tempo máximo por pergunta (o nginx espera 75 s em /api/assistant/)
 DAILY_LIMIT = 40                 # perguntas por usuário por dia (cota gratuita do Gemini)
 
 
@@ -70,10 +72,13 @@ class Vault:
 
     def mask(self, text: str) -> str:
         """Troca no texto livre (pergunta do usuário) os valores já conhecidos pelos marcadores."""
-        for value in sorted(self._reverse, key=len, reverse=True):
-            if len(value) >= 3:
-                text = re.sub(re.escape(value), self._reverse[value], text, flags=re.IGNORECASE)
-        return text
+        known = {v.lower(): k for v, k in self._reverse.items() if len(v) >= 3}
+        if not known:
+            return text
+        # palavra inteira ("Ana" não casa em "semana") e numa passada só (não mexe em marcador já posto)
+        options = "|".join(re.escape(v) for v in sorted(known, key=len, reverse=True))
+        return re.sub(rf"(?<!\w)(?:{options})(?!\w)", lambda m: known.get(m.group(0).lower(), m.group(0)), text,
+                      flags=re.IGNORECASE)
 
     def unmask(self, value: Any) -> Any:
         if isinstance(value, str):
@@ -117,6 +122,40 @@ def _alarm(a, vault: Vault) -> dict:
     }
 
 
+async def _hide_reasons(db, vault: Vault, items: list[dict], key: str) -> None:
+    """Texto digitado por alguém (motivo da manutenção): sai sem dado pessoal."""
+    for item, text in zip(items, await protect(db, vault, [i.get(key) for i in items])):
+        item[key] = text
+
+
+# Cliente sem serviço: tem ONU offline e nenhuma online. O mesmo serial pode ter registros
+# antigos (ONU que mudou de PON ou de OLT); contar por registro inflava o número.
+OFFLINE_SQL = """
+    SELECT DISTINCT ON (c.id) c.id, c.name, c.district, c.city, c.onu_serial, n.last_change_at, n.onu_index,
+           o.name AS olt, p.name AS pon
+    FROM customers c
+    JOIN onus n ON n.tenant_id = c.tenant_id AND n.serial = c.onu_serial
+    JOIN olts o ON o.id = n.olt_id
+    JOIN pon_ports p ON p.id = n.pon_id
+    WHERE n.online IS FALSE AND NOT EXISTS (
+        SELECT 1 FROM onus x WHERE x.tenant_id = c.tenant_id AND x.serial = c.onu_serial AND x.online)
+    ORDER BY c.id, n.last_change_at DESC NULLS LAST
+"""
+
+TREND_CACHE_S = 300              # a potência é lida de hora em hora; recontar a cada pergunta é à toa
+_trend_count: dict[str, tuple[float, int]] = {}
+
+
+async def _worsening(db) -> int:
+    tenant = await db.fetchval("SELECT current_setting('app.tenant_id', true)")
+    hit = _trend_count.get(tenant)
+    if hit and hit[0] > time.monotonic():
+        return hit[1]
+    n = await db.fetchval(f"SELECT count(*) FROM ({trend.TREND_SQL}) t")
+    _trend_count[tenant] = (time.monotonic() + TREND_CACHE_S, n)
+    return n
+
+
 async def tool_resumo_rede(db, vault, args) -> dict:
     onus = await db.fetchrow("SELECT count(*) AS total, count(*) FILTER (WHERE online) AS online, "
                              "count(*) FILTER (WHERE online IS FALSE) AS offline, "
@@ -129,10 +168,8 @@ async def tool_resumo_rede(db, vault, args) -> dict:
         "sem_responsavel": await db.fetchval(
             "SELECT count(*) FROM alarms WHERE status <> 'cleared' AND parent_id IS NULL AND assigned_to IS NULL"),
         "clientes_cadastrados": await db.fetchval("SELECT count(*) FROM customers"),
-        "clientes_sem_servico": await db.fetchval(
-            "SELECT count(*) FROM customers c JOIN onus n ON n.tenant_id = c.tenant_id AND n.serial = c.onu_serial "
-            "WHERE n.online IS FALSE"),
-        "onus_com_sinal_piorando": await db.fetchval(f"SELECT count(*) FROM ({trend.TREND_SQL}) t"),
+        "clientes_sem_servico": await db.fetchval(f"SELECT count(*) FROM ({OFFLINE_SQL}) t"),
+        "onus_com_sinal_piorando": await _worsening(db),
         "manutencoes_em_andamento": await db.fetchval(
             "SELECT count(*) FROM maintenance_windows WHERE cancelled_at IS NULL AND starts_at <= now() AND ends_at > now()"),
     }
@@ -146,7 +183,9 @@ async def tool_listar_alarmes(db, vault, args) -> dict:
     since = datetime.now(timezone.utc) - timedelta(hours=int(args.get("ultimas_horas") or 24)) if status_ == "cleared" else None
     page = await fetch_alarms(db, status_=status_, severity=severity, since=since,
                               limit=min(int(args.get("limite") or 15), 30))
-    return {"total": page.total, "alarmes": [_alarm(a, vault) for a in page.items]}
+    items = [_alarm(a, vault) for a in page.items]
+    await _hide_reasons(db, vault, items, "em_manutencao")
+    return {"total": page.total, "alarmes": items}
 
 
 async def tool_detalhar_chamado(db, vault, args) -> dict:
@@ -160,17 +199,20 @@ async def tool_detalhar_chamado(db, vault, args) -> dict:
         return {"erro": "alarme não encontrado"}
     a = to_alarm(row)
     out = _alarm(a, vault)
-    out["resolucao"] = {"causa": a.resolution_cause, "o_que_foi_feito": a.resolution_notes} if a.work_closed_at else None
+    await _hide_reasons(db, vault, [out], "em_manutencao")
+    [notes] = await protect(db, vault, [a.resolution_notes])
+    out["resolucao"] = {"causa": a.resolution_cause, "o_que_foi_feito": notes} if a.work_closed_at else None
     events = await db.fetch(
         "SELECT e.kind, e.body, e.created_at, ua.name AS actor, ut.name AS target FROM alarm_events e "
         "LEFT JOIN users ua ON ua.id = e.actor_id LEFT JOIN users ut ON ut.id = e.target_id "
         "WHERE e.alarm_id = $1 ORDER BY e.created_at", alarm_id)
+    bodies = await protect(db, vault, [e["body"] for e in events])
     out["linha_do_tempo"] = [
         {"quando": e["created_at"].astimezone(BRT).strftime("%d/%m %H:%M"),
          "evento": {"assigned": "assumiu", "note": "anotação", "closed": "encerrou", "reopened": "reabriu"}[e["kind"]],
          "quem": vault.token("PESSOA", e["actor"]), "para": vault.token("PESSOA", e["target"]),
-         "texto": vault.mask(e["body"]) if e["body"] else None}
-        for e in events]
+         "texto": text}
+        for e, text in zip(events, bodies)]
     if a.children:
         kids = await fetch_alarms(db, status_="all", parent_id=alarm_id, limit=40)
         out["onus"] = [{"onu": k.onu_index, "serial": k.onu_serial, "cliente": vault.token("CLIENTE", k.customer_name),
@@ -179,18 +221,24 @@ async def tool_detalhar_chamado(db, vault, args) -> dict:
 
 
 async def tool_buscar_clientes(db, vault, args) -> dict:
-    termo = str(vault.unmask(args.get("termo") or "")).strip().lower()
+    termo = fold(str(vault.unmask(args.get("termo") or ""))).strip()
     if len(termo) < 2:
         return {"erro": "informe ao menos 2 letras (nome, código, serial, rua ou bairro)"}
+    # todas as palavras, em qualquer ordem e sem acento ("joao silva" acha "JOÃO DA SILVA")
+    words = [w for w in (w.strip(".,;:") for w in termo.split()) if w]
+    words = [w for w in words if w not in ("rua", "r", "avenida", "av", "de", "da", "do", "das", "dos")] or words
+    text = fold_sql("concat_ws(' ', c.name, c.code, c.onu_serial, c.address, c.district)")
     rows = await db.fetch(
-        "SELECT c.name, c.code, c.phone, c.address, c.district, c.plan, c.onu_serial, n.online, n.rx_dbm, "
+        "SELECT * FROM (SELECT DISTINCT ON (c.id) c.name, c.code, c.phone, c.address, c.district, c.plan, c.onu_serial, n.online, n.rx_dbm, "
         "       n.onu_index, o.name AS olt, p.name AS pon, t.name AS cto, c.cto_port "
         "FROM customers c LEFT JOIN onus n ON n.tenant_id = c.tenant_id AND n.serial = c.onu_serial "
         "LEFT JOIN ctos t ON t.id = c.cto_id "
         "LEFT JOIN olts o ON o.id = n.olt_id LEFT JOIN pon_ports p ON p.id = n.pon_id "
-        "WHERE lower(c.name) LIKE $1 OR lower(coalesce(c.code, '')) LIKE $1 OR lower(c.onu_serial) LIKE $1 "
-        "   OR lower(coalesce(c.address, '')) LIKE $1 OR lower(coalesce(c.district, '')) LIKE $1 "
-        "ORDER BY c.name LIMIT 15", f"%{termo}%")
+        f"WHERE {text} LIKE ALL($1::text[]) "
+        # serial repetido (ONU que mudou de lugar): vale o registro online
+        "ORDER BY c.id, n.online DESC NULLS LAST, n.last_seen_at DESC NULLS LAST) t "
+        f"ORDER BY strpos({fold_sql('name')}, $2) = 0, name LIMIT 15",
+        ["%" + re.sub(r"([\\%_])", r"\\\1", w) + "%" for w in words], termo)
     return {"clientes": [{
         "cliente": vault.token("CLIENTE", r["name"]), "codigo": r["code"], "telefone": vault.token("TELEFONE", r["phone"]),
         "endereco": vault.token("ENDERECO", r["address"]), "bairro": r["district"], "plano": r["plan"],
@@ -200,12 +248,41 @@ async def tool_buscar_clientes(db, vault, args) -> dict:
         "sinal_dbm": r["rx_dbm"]} for r in rows]}
 
 
+async def tool_clientes_sem_servico(db, vault, args) -> dict:
+    where, params = [], []
+    for arg, column in (("olt", "olt"), ("pon", "pon"), ("bairro", "district"), ("cidade", "city")):
+        if value := fold(str(args.get(arg) or "")).strip():
+            params.append(value)
+            # PON "0/1/1" não pode trazer a "0/1/10"
+            where.append(f"{fold_sql('pon')} ~ ('(^|[^0-9/])' || regexp_replace(${len(params)}, '[^a-z0-9/]', '.', 'g') || '$')"
+                         if arg == "pon" else f"strpos({fold_sql(column)}, ${len(params)}) > 0")
+    if args.get("ultimas_horas"):
+        params.append(max(1, min(int(args["ultimas_horas"]), 24 * 90)))
+        where.append(f"last_change_at > now() - make_interval(hours => ${len(params)})")
+    base = f"WITH off AS ({OFFLINE_SQL}), t AS (SELECT * FROM off{' WHERE ' + ' AND '.join(where) if where else ''}) "
+    group = {"olt": "olt", "pon": "olt || ' · PON ' || pon", "bairro": "coalesce(district, 'sem bairro')",
+             "cidade": "coalesce(city, 'sem cidade')"}.get(str(args.get("agrupar_por") or "olt"), "olt")
+    groups = await db.fetch(base + f"SELECT {group} AS onde, count(*) AS clientes FROM t GROUP BY 1 "
+                                   "ORDER BY 2 DESC, 1 LIMIT 15", *params)
+    rows = await db.fetch(base + "SELECT * FROM t ORDER BY last_change_at DESC NULLS LAST, name "
+                          f"LIMIT {max(1, min(int(args.get('limite') or 15), 30))}", *params)
+    return {
+        "total": await db.fetchval(base + "SELECT count(*) FROM t", *params),
+        "maiores_grupos": [dict(g) for g in groups],
+        "quedas_mais_recentes": [{
+            "cliente": vault.token("CLIENTE", r["name"]), "onde": _where(r["olt"], r["pon"], r["onu_index"]),
+            "bairro": r["district"], "cidade": r["city"], "serial_onu": r["onu_serial"],
+            "offline_ha_min": _minutes(r["last_change_at"])} for r in rows],
+    }
+
+
 async def tool_sinal_onu(db, vault, args) -> dict:
     serial = str(vault.unmask(args.get("serial") or "")).strip().upper()
     onu = await db.fetchrow(
         "SELECT n.id, n.serial, n.online, n.rx_dbm, n.onu_index, o.name AS olt, p.name AS pon, cu.name AS cliente "
         "FROM onus n JOIN olts o ON o.id = n.olt_id JOIN pon_ports p ON p.id = n.pon_id "
-        "LEFT JOIN customers cu ON cu.tenant_id = n.tenant_id AND cu.onu_serial = n.serial WHERE upper(n.serial) = $1",
+        "LEFT JOIN customers cu ON cu.tenant_id = n.tenant_id AND cu.onu_serial = n.serial WHERE upper(n.serial) = $1 "
+        "ORDER BY n.online DESC NULLS LAST, n.last_seen_at DESC NULLS LAST LIMIT 1",
         serial)
     if onu is None:
         return {"erro": "ONU não encontrada com esse serial (use buscar_clientes para achar o serial)"}
@@ -215,12 +292,12 @@ async def tool_sinal_onu(db, vault, args) -> dict:
         "       regr_slope(rx_dbm, extract(epoch FROM ts)) * 86400 AS tendencia_db_dia "
         "FROM optical_readings WHERE onu_id = $1 AND ts > now() - make_interval(hours => $2) AND rx_dbm IS NOT NULL",
         onu["id"], hours)
-    risk = next((r for r in await trend.at_risk(db) if r["onu_id"] == onu["id"]), None)
+    risk = await db.fetchrow(trend.TREND_ONE_SQL, onu["id"])
     return {
         "onu": _where(onu["olt"], onu["pon"], onu["onu_index"]), "serial": onu["serial"],
         "cliente": vault.token("CLIENTE", onu["cliente"]), "online": onu["online"], "sinal_atual_dbm": onu["rx_dbm"],
         "limite_alarme_dbm": trend.RX_LIMIT_DBM, f"ultimas_{hours}h": {k: (round(v, 2) if isinstance(v, float) else v) for k, v in stats.items()},
-        "previsao": {"dias_ate_o_limite": risk["days_to_limit"]} if risk else None,
+        "previsao": {"dias_ate_o_limite": round(risk["days_to_limit"], 1)} if risk else None,
     }
 
 
@@ -256,9 +333,11 @@ async def tool_manutencoes(db, vault, args) -> dict:
         "FROM maintenance_windows m JOIN olts o ON o.id = m.olt_id LEFT JOIN pon_ports p ON p.id = m.pon_id "
         "WHERE m.cancelled_at IS NULL AND m.ends_at > now() ORDER BY m.starts_at")
     f = "%d/%m %H:%M"
-    return {"manutencoes": [{"onde": _where(r["olt"], r["pon"], None) or r["olt"], "motivo": r["reason"],
+    items = [{"onde": _where(r["olt"], r["pon"], None) or r["olt"], "motivo": r["reason"],
                              "situacao": r["situacao"], "inicio": r["starts_at"].astimezone(BRT).strftime(f),
-                             "fim": r["ends_at"].astimezone(BRT).strftime(f)} for r in rows]}
+                             "fim": r["ends_at"].astimezone(BRT).strftime(f)} for r in rows]
+    await _hide_reasons(db, vault, items, "motivo")
+    return {"manutencoes": items}
 
 
 Tool = Callable[[asyncpg.Connection, Vault, dict], Awaitable[dict]]
@@ -274,6 +353,14 @@ TOOLS: dict[str, tuple[Tool, str, dict]] = {
         "alarme_id": {"type": "string", "description": "id do alarme (vem de listar_alarmes)"}}),
     "buscar_clientes": (tool_buscar_clientes, "Procura clientes por nome, código, serial da ONU, rua ou bairro; "
                         "traz a situação da ONU, o sinal e o caminho (OLT, PON, CTO e porta).", {"termo": {"type": "string"}}),
+    "clientes_sem_servico": (tool_clientes_sem_servico, "Clientes sem serviço agora (nenhuma ONU online): total, onde "
+                             "há mais (por OLT, PON, bairro ou cidade) e as quedas mais recentes. Todos os filtros são "
+                             "opcionais. Use ultimas_horas para separar queda nova de cliente parado há dias.", {
+        "olt": {"type": "string"}, "pon": {"type": "string", "description": "ex.: 0/1/3"},
+        "bairro": {"type": "string"}, "cidade": {"type": "string"},
+        "agrupar_por": {"type": "string", "enum": ["olt", "pon", "bairro", "cidade"]},
+        "ultimas_horas": {"type": "integer", "description": "só quem caiu nesse período"},
+        "limite": {"type": "integer"}}),
     "sinal_onu": (tool_sinal_onu, "Histórico do sinal óptico (dBm) de uma ONU pelo serial: mínimo, máximo, "
                   "tendência por dia e previsão de quando passa do limite.", {
         "serial": {"type": "string"}, "horas": {"type": "integer", "description": "janela, padrão 24"}}),
@@ -308,6 +395,8 @@ def system_prompt(tenant: str, alarm_id: UUID | None) -> str:
         "Se a informação não existir nas ferramentas, diga que não tem.\n"
         "- Marcadores como [CLIENTE_1], [PESSOA_2], [TELEFONE_1] e [ENDERECO_1] representam dados pessoais protegidos. "
         "Escreva-os exatamente como recebeu (o sistema troca pelo valor real na tela); nunca tente adivinhar o valor.\n"
+        "- [NOME_1] é um nome que o operador digitou (cliente, colega ou empresa). Para saber dele, passe o marcador "
+        "para buscar_clientes: o sistema procura pelo nome real.\n"
         "- Você só consulta; não executa ações. Para assumir, anotar ou encerrar um chamado, diga ao operador onde "
         "clicar (Central de alarmes, botão Assumir / Anotar / Encerrar).\n"
         "- Ao priorizar, considere severidade, clientes afetados, tempo sem responsável e SLA de 15 min para assumir.\n"
@@ -366,7 +455,7 @@ async def converse(db: asyncpg.Connection, vault: Vault, *, history: list[dict],
         contents.append(content)                 # devolve como veio (inclui assinaturas de raciocínio)
         responses = []
         for call in calls:
-            name, args = call.get("name", ""), call.get("args") or {}
+            name, args = call.get("name", ""), vault.unmask(call.get("args") or {})
             used.append(name)
             if name not in TOOLS:
                 result = {"erro": f"ferramenta {name} não existe"}
@@ -394,8 +483,10 @@ async def _generate(post: Post, models: list[str], body: dict, deadline: float |
             break
         t0 = time.monotonic()
         try:
-            resp = await post(GEMINI_URL.format(model=model), body)
-        except httpx.TimeoutException:
+            # nunca espera além do prazo da pergunta: depois dele o nginx já desistiu
+            limit = None if deadline is None else deadline - time.monotonic()
+            resp = await asyncio.wait_for(post(GEMINI_URL.format(model=model), body), limit)
+        except (httpx.TimeoutException, TimeoutError):
             reasons.append(f"{model}: demorou demais")
             log.warning("Gemini %s: timeout em %.1f s", model, time.monotonic() - t0)
             continue
@@ -416,7 +507,7 @@ async def _generate(post: Post, models: list[str], body: dict, deadline: float |
             continue
         log.warning("Gemini %s: %s %s", model, resp.status_code, resp.text[:300])
         if resp.status_code in (401, 403) or (resp.status_code == 400 and "API key" in resp.text):
-            raise AssistantError("a chave do Gemini (GEMINI_API_KEY) foi recusada; confira a chave na Vercel", 502)
+            raise AssistantError("a chave do Gemini (GEMINI_API_KEY) foi recusada; confira a chave no .env do servidor", 502)
         raise AssistantError(f"o assistente não conseguiu responder (erro {resp.status_code} do provedor de IA)", 502)
     log.warning("Gemini indisponível em todos os modelos: %s", reasons)
     detail = f" ({'; '.join(reasons)})" if reasons else ""

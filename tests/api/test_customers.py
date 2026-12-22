@@ -53,7 +53,7 @@ async def test_csv_sem_colunas_obrigatorias(client, net):
     assert resp.status_code == 422 and "coluna serial" in resp.json()["detail"]
 
 
-async def test_rompimento_mostra_clientes_e_mapa(client, net):
+async def test_rompimento_mostra_clientes_e_mapa(client, net, pool):
     onus = await serials(client, net)
     lines = [f"{o['serial']};Cliente {pon} {idx};-22.21{idx};-49.94{idx}" for (pon, idx), o in onus.items()]
     await client.post("/api/customers/import", headers=net["headers"],
@@ -62,6 +62,18 @@ async def test_rompimento_mostra_clientes_e_mapa(client, net):
     [cut] = (await get(client, net, "/alarms"))["items"]
     assert cut["affected_customers"] == 8
     assert (await get(client, net, "/overview"))["customers_offline"] == 8
+    # registro antigo offline e o mesmo serial online em outro lugar: o cliente tem serviço
+    moved = await pool.fetchval("INSERT INTO onus (tenant_id, olt_id, pon_id, onu_index, serial, online) "
+                                "SELECT tenant_id, olt_id, pon_id, 99, serial, true FROM onus WHERE online IS FALSE "
+                                "LIMIT 1 RETURNING id")
+    assert (await get(client, net, "/overview"))["customers_offline"] == 7
+    # a lista bate com o número da tela inicial, sem repetir o cliente; a ONU antiga ainda acha o dono
+    assert (await get(client, net, "/customers", state="offline"))["total"] == 7
+    assert (await get(client, net, "/customers"))["total"] == len(onus)
+    old = await pool.fetchval("SELECT id FROM onus WHERE serial = (SELECT serial FROM onus WHERE id = $1) AND id <> $1", moved)
+    owner = (await client.get(f"/api/onus/{old}/customer", headers=net["headers"])).json()
+    assert owner["onu_id"] == str(moved) and owner["state"] == "online"
+    await pool.execute("DELETE FROM onus WHERE id = $1", moved)
     [child] = (await get(client, net, "/alarms", parent_id=cut["id"], limit=1))["items"]
     assert child["customer_name"].startswith("Cliente 0/1/1")
 

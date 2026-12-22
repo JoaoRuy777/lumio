@@ -161,3 +161,63 @@ async def test_sem_chave_fica_desligado_e_limite_diario(client, net, ai, pool):
                        "FROM generate_series(1, $3)", tid, uid, st["daily_limit"])
     resp = await ask(client, net["headers"], "oi")
     assert resp.status_code == 429 and "por dia" in resp.json()["detail"]
+
+
+async def test_nome_digitado_na_primeira_pergunta_nao_sai(client, net, ai):
+    onus = (await get(client, net, "/onus", limit=200))["items"]
+    await client.post("/api/customers/import", headers=net["headers"], json={
+        "csv": "serial;nome;telefone;endereco;bairro\n"
+               f"{onus[0]['serial']};JOÃO DA SILVA SANTOS;(14) 99999-0001;Rua Sete de Setembro, 120;Vila Maria\n"
+               f"{onus[1]['serial']};Ana Souza;(14) 99999-0002;Rua Bahia, 5;Centro"})
+    fake = ai(call("buscar_clientes", termo="[NOME_1]"), text("[NOME_1] está online."))
+    resp = await ask(client, net["headers"], "como está o joao silva essa semana? mora na rua sete de setembro 120, "
+                                             "fone 14 99999-0001, cpf 123.456.789-09, joao@x.com.br")
+    assert resp.status_code == 200, resp.text
+    question = fake.requests[0]["body"]["contents"][0]["parts"][0]["text"]
+    assert question == ("como está o [NOME_1] essa semana? mora na [ENDERECO_1], fone [TELEFONE_1], cpf [DOCUMENTO_1], "
+                        "[EMAIL_1]")
+    # a busca recebe o nome real (sem acento e sem o "da") e acha o cliente
+    found = fake.requests[1]["body"]["contents"][-1]["parts"][0]["functionResponse"]["response"]["clientes"]
+    assert [c["serial_onu"] for c in found] == [onus[0]["serial"]]
+    assert resp.json()["reply"] == "joao silva está online."
+    assert "silva" not in fake.sent.lower() and "setembro" not in fake.sent.lower()
+
+    # bairro não é nome de pessoa; nome curto não estraga outras palavras
+    fake = ai(text("ok"))
+    await ask(client, net["headers"], "quem caiu no bairro Vila Maria essa semana? e a Ana Pereira?", mapping={"[NOME_1]": "Ana"})
+    question = fake.requests[0]["body"]["contents"][0]["parts"][0]["text"]
+    assert "bairro Vila Maria essa semana" in question and "Ana" not in question
+
+
+async def test_anotacao_do_chamado_sai_sem_nome(client, net, ai):
+    await with_customers(client, net)
+    await net["fiber_cut"]()
+    [cut] = (await get(client, net, "/alarms"))["items"]
+    r = await client.post(f"/api/alarms/{cut['id']}/notes", headers=net["headers"],
+                          json={"body": "falei com Cliente Secreto no (14) 98888-7777"})
+    assert r.status_code < 300, r.text
+    fake = ai(call("detalhar_chamado", alarme_id=cut["id"]), text("ok"))
+    assert (await ask(client, net["headers"], "resuma")).status_code == 200
+    assert "98888" not in fake.sent and "Secreto" not in fake.sent and "falei com" in fake.sent
+
+
+async def test_clientes_sem_servico_lista_e_nao_conta_registro_antigo(client, net, ai, pool):
+    await with_customers(client, net)
+    await net["fiber_cut"]()
+    fake = ai(call("clientes_sem_servico", pon="0/1/1", agrupar_por="pon"), call("clientes_sem_servico", pon="0/1/0"),
+              call("resumo_rede"), text("8 clientes."))
+    assert (await ask(client, net["headers"], "quais clientes estão sem serviço?")).status_code == 200
+
+    def result(n):
+        return fake.requests[n]["body"]["contents"][-1]["parts"][0]["functionResponse"]["response"]
+    assert result(1)["total"] == 8 and result(1)["maiores_grupos"][0]["clientes"] == 8
+    assert all(c["cliente"].startswith("[CLIENTE_") for c in result(1)["quedas_mais_recentes"])
+    assert result(2)["total"] == 0 and result(3)["clientes_sem_servico"] == 8
+    assert "Secreto" not in fake.sent
+
+    # o mesmo serial online em outro lugar: o cliente tem serviço
+    await pool.execute("INSERT INTO onus (tenant_id, olt_id, pon_id, onu_index, serial, online) "
+                       "SELECT tenant_id, olt_id, pon_id, 99, serial, true FROM onus WHERE online IS FALSE LIMIT 1")
+    fake = ai(call("clientes_sem_servico"), text("7."))
+    await ask(client, net["headers"], "e agora?")
+    assert result(1)["total"] == 7

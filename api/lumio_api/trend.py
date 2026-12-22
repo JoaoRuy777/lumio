@@ -22,13 +22,14 @@ MIN_POINTS = 6
 MIN_SLOPE_DB_DAY = -0.5      # quedas mais lentas que isso são ruído/variação normal
 HORIZON_DAYS = 7
 
-TREND_SQL = f"""
+def _trend_sql(only: str = "") -> str:
+    return f"""
     WITH t AS (
         SELECT r.onu_id,
                regr_slope(r.rx_dbm, extract(epoch FROM r.ts)) * 86400 AS slope_db_day,
                count(*) AS points
         FROM optical_readings r
-        WHERE r.ts > now() - interval '{WINDOW_H} hours' AND r.rx_dbm IS NOT NULL
+        WHERE r.ts > now() - interval '{WINDOW_H} hours' AND r.rx_dbm IS NOT NULL {only}
         GROUP BY r.onu_id
         HAVING count(*) >= {MIN_POINTS}
     )
@@ -45,6 +46,10 @@ TREND_SQL = f"""
     WHERE n.online AND n.rx_dbm > {RX_LIMIT_DBM} AND t.slope_db_day <= {MIN_SLOPE_DB_DAY}
       AND (n.rx_dbm - ({RX_LIMIT_DBM})) / (-t.slope_db_day) <= {HORIZON_DAYS}
 """
+
+
+TREND_SQL = _trend_sql()
+TREND_ONE_SQL = _trend_sql("AND r.onu_id = $1")       # uma ONU só: lê as leituras dela, não as da rede toda
 
 
 async def at_risk(db: asyncpg.Connection) -> list[dict]:

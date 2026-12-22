@@ -12,6 +12,7 @@ const TOOL_LABEL: Record<string, string> = {
   listar_alarmes: "alarmes",
   detalhar_chamado: "chamado",
   buscar_clientes: "clientes",
+  clientes_sem_servico: "clientes sem serviço",
   sinal_onu: "sinal da ONU",
   status_olts: "OLTs",
   relatorio_atendimento: "atendimento",
@@ -311,8 +312,8 @@ export function Assistant() {
                 </button>
               </div>
               <p className="mt-2 text-[11px] leading-snug text-slate-500">
-                Só consulta, não altera nada. Nomes, telefones e endereços de clientes são anonimizados antes de ir para o provedor de IA. A
-                IA pode errar: confira antes de agir.
+                Só consulta, não altera nada. Nomes, telefones e endereços do cadastro são anonimizados antes de ir para o provedor de IA;
+                nome fora do cadastro ou com erro de digitação pode passar. A IA pode errar: confira antes de agir.
               </p>
             </form>
           </aside>
